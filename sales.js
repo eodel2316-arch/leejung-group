@@ -1,6 +1,7 @@
 // 전 매장 매출판 — 과장님 아티팩트 「F&B 종합상황판」의 매출 부분만 옮긴 것
 // 자료 모양도 상황판과 같다: { updatedAt, daily:{result}, lunch:{result}, history:{days} }
 // 디너 예약·선수금·일정·업무·메모는 넣지 않는다(과장님 11번 답).
+// 2026-12-11 디자인 통일: 어두운 상황판 색 → 앱과 같은 밝은 판·진녹·금색. 숫자·문구·순서는 그대로, 색과 모양만 바꿈.
 (function () {
   'use strict';
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -9,8 +10,12 @@
   const dLabel = iso => { const d = new Date(iso + 'T00:00:00Z'); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${WD[d.getUTCDay()]})`; };
   const todayKST = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   const brandOf = b => b === '숙성육관' ? '해봉' : String(b).replace('/우탭', '');
-  const BRAND_COL = { '해봉': '#33d6ff', '뚝심한우': '#c0784e', '대송참숯': '#ff5fa8', '유엔가든': '#22e0c0', '노란상소갈비': '#ffd34d' };
-  const tileColor = p => p >= 100 ? '#22e0c0' : p >= 90 ? '#ffd34d' : p >= 70 ? '#ff9d3a' : '#ff5a6a';
+  // 차트 색(style.css 의 변수와 같은 값). 실적 = 진녹, 목표 = 금색 눈금·점선
+  const PAL = { series: '#3E6B57', seriesFill: 'rgba(62,107,87,.12)', radarFill: 'rgba(62,107,87,.16)', target: '#A8842F', ink: '#1B1F1D', mute: '#6E6A63', grid: '#E8ECE9', forest: '#0B2B21', gold: '#CDA548' };
+  // 브랜드 5색 — 색약 검사(인접 색 구분) 통과한 순서. 도넛 순서(해봉→뚝심→대송→유엔→노란상)와 같음
+  const BRAND_COL = { '해봉': '#2B5195', '뚝심한우': '#9C5888', '대송참숯': '#0495BF', '유엔가든': '#6E5FA6', '노란상소갈비': '#CC6E92' }; // 상태 4색(초록·겨자·주황·벽돌)과 겹치지 않는 차분한 5색
+  // 달성 단계(상태 한 벌): 100 이상 좋음 · 90~99 근접 · 70~89 주의 · 70 미만 위험 — 색은 style.css .t-* 에
+  const tierOf = p => p >= 100 ? 't-ok' : p >= 90 ? 't-near' : p >= 70 ? 't-warn' : 't-bad';
   let chartP = null; const charts = {};
   function loadChart() {
     if (window.Chart) return Promise.resolve(window.Chart);
@@ -46,10 +51,10 @@
     const upd = s.updatedAt ? new Date(s.updatedAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
     return `<section class="sb" aria-label="전 매장 매출">
       <div class="sb-head"><b>전 매장 매출</b><span>${upd ? '갱신 ' + esc(upd) : ''} · 천원</span></div>
-      <div class="sb-kpis">${kpi.map(k => `<div class="sb-kpi"><div class="sb-kh ${k[0]}">${esc(k[1])}</div><div class="sb-kb"><span class="sb-kv">${k[2]}</span><span class="sb-ks">${k[3]}</span></div></div>`).join('')}</div>
+      <div class="sb-kpis">${kpi.map(k => `<div class="sb-kpi ${k[0]}"><div class="sb-kh">${esc(k[1])}</div><div class="sb-kb"><span class="sb-kv">${k[2]}</span><span class="sb-ks">${k[3]}</span></div></div>`).join('')}</div>
       <div class="sb-p"><div class="sb-ph"><h3>매장 현황판</h3><span>${+d.date.slice(5, 7)}월 누계 달성률 순위 (${dLabel(from).replace(/\(.\)/, '')}~${dLabel(d.date).replace(/\(.\)/, '')})</span></div>
-        <div class="sb-tiles">${tiles.map((x, i) => { const c = tileColor(x.p), mine = opt && opt.myKey === x.brand + '|' + x.name; return `<div class="sb-tile${mine ? ' mine' : ''}" style="--c:${c}"><span class="tb">${i + 1}위 · ${esc(brandOf(x.brand))}${mine ? ' · 우리 매장' : ''}</span><span class="tn">${esc(x.name)}</span><span class="tp">${Math.round(x.p)}%</span><span class="ta"><b>${fmt(x.ma)}</b> / ${fmt(x.mt)}</span></div>`; }).join('')}</div>
-        <div class="sb-scale"><span><i style="background:#ff5a6a"></i>70% 미만</span><span><i style="background:#ff9d3a"></i>70~89</span><span><i style="background:#ffd34d"></i>90~99</span><span><i style="background:#22e0c0"></i>100% 이상</span><span class="r">누계 실적 / 목표</span></div></div>
+        <div class="sb-tiles">${tiles.map((x, i) => { const mine = opt && opt.myKey === x.brand + '|' + x.name; return `<div class="sb-tile ${tierOf(x.p)}${mine ? ' mine' : ''}"><span class="tb"><b>${i + 1}위</b> · ${esc(brandOf(x.brand))}${mine ? ' · 우리 매장' : ''}</span><span class="tr"><span class="tn">${esc(x.name)}</span><span class="tp">${Math.round(x.p)}%</span></span><span class="tm" aria-hidden="true"><i style="width:${Math.max(2, Math.min(100, x.p)).toFixed(1)}%"></i></span><span class="ta"><b>${fmt(x.ma)}</b> / ${fmt(x.mt)}</span></div>`; }).join('')}</div>
+        <div class="sb-scale"><span><i class="t-bad"></i>70% 미만</span><span><i class="t-warn"></i>70~89</span><span><i class="t-near"></i>90~99</span><span><i class="t-ok"></i>100% 이상</span><span class="r">누계 실적 / 목표</span></div></div>
       <div class="sb-p"><div class="sb-ph"><h3>매장별 매출</h3><div class="sb-tabs" role="group" aria-label="보기"><button type="button" data-sbv="daily" aria-pressed="true">전일 vs 목표</button><button type="button" data-sbv="lunch" aria-pressed="false"${L ? '' : ' disabled'}>오늘 런치</button></div></div>
         <div class="sb-cw" style="height:250px"><canvas id="sbStores"></canvas></div>
         <table class="sb-table" id="sbTable"></table></div>
@@ -68,28 +73,31 @@
       const r = view.v === 'lunch' ? s.lunch.result : s.daily.result, t = root.querySelector('#sbTable'); if (!t) return;
       t.innerHTML = view.v === 'lunch'
         ? `<thead><tr><th>매장</th><th>런치</th><th>육류</th><th>식사</th></tr></thead><tbody>${r.stores.map(x => `<tr${opt && opt.myKey && opt.myKey.split('|')[1] === x.name && brandOf(opt.myKey.split('|')[0]) === brandOf(x.brand) ? ' class="mine"' : ''}><td>${esc(brandOf(x.brand))} ${esc(x.name)}</td><td>${fmt(x.sales)}</td><td>${fmt(x.meat)}</td><td>${fmt(x.meal)}</td></tr>`).join('')}</tbody>`
-        : `<thead><tr><th>매장</th><th>실적</th><th>목표</th><th>달성</th></tr></thead><tbody>${r.stores.map(x => `<tr${opt && opt.myKey === x.brand + '|' + x.name ? ' class="mine"' : ''}><td>${esc(brandOf(x.brand))} ${esc(x.name)}</td><td>${fmt(x.actual)}</td><td>${fmt(x.target)}</td><td class="${x.target && x.actual >= x.target ? 'up' : 'down'}">${x.target ? Math.round(x.actual / x.target * 100) + '%' : '-'}</td></tr>`).join('')}</tbody>`;
+        : `<thead><tr><th>매장</th><th>실적</th><th>목표</th><th>달성</th></tr></thead><tbody>${r.stores.map(x => `<tr${opt && opt.myKey === x.brand + '|' + x.name ? ' class="mine"' : ''}><td>${esc(brandOf(x.brand))} ${esc(x.name)}</td><td>${fmt(x.actual)}</td><td>${fmt(x.target)}</td><td class="${x.target ? tierOf(x.actual / x.target * 100) : 't-bad'}">${x.target ? Math.round(x.actual / x.target * 100) + '%' : '-'}</td></tr>`).join('')}</tbody>`;
     };
     const stores = () => {
       root.querySelectorAll('[data-sbv]').forEach(b => b.setAttribute('aria-pressed', b.dataset.sbv === view.v));
       const r = view.v === 'lunch' ? s.lunch.result : s.daily.result;
       const labels = r.stores.map(x => (brandOf(x.brand) === '해봉' ? '해봉 ' : brandOf(x.brand).slice(0, 2) + ' ') + x.name.replace('점', ''));
+      // 실적 = 진녹 막대(한 색), 목표 = 막대 위 금색 가로 눈금(매장끼리 선으로 잇지 않음)
       const ds = view.v === 'daily'
-        ? [{ type: 'bar', label: '실적(천원)', data: r.stores.map(x => x.actual), backgroundColor: r.stores.map(x => x.actual >= x.target ? '#22e0c0' : '#33d6ff'), borderRadius: 3, maxBarThickness: 18 }, { type: 'line', label: '목표', data: r.stores.map(x => x.target), borderColor: '#ff9d3a', backgroundColor: '#ff9d3a', pointRadius: 3, borderWidth: 2, borderDash: [4, 3] }]
-        : [{ label: '런치 매출(천원)', data: r.stores.map(x => x.sales), backgroundColor: '#ff5fa8', borderRadius: 3, maxBarThickness: 18 }];
-      mk('sbStores', { type: 'bar', data: { labels, datasets: ds }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'top', align: 'end' } }, scales: { x: { ticks: { maxRotation: 60, minRotation: 45, font: { size: 10 } }, grid: { display: false } }, y: { beginAtZero: true, ticks: { callback: v => v.toLocaleString() } } } } });
+        ? [{ type: 'bar', label: '실적(천원)', data: r.stores.map(x => x.actual), backgroundColor: PAL.series, borderRadius: 4, maxBarThickness: 16, pointStyle: 'rect', order: 2 }, { type: 'line', label: '목표', data: r.stores.map(x => x.target), showLine: false, pointStyle: 'line', pointRadius: 9, pointHoverRadius: 10, pointBorderWidth: 2.5, pointHoverBorderWidth: 3, borderColor: PAL.target, backgroundColor: PAL.target, order: 1 }]
+        : [{ label: '런치 매출(천원)', data: r.stores.map(x => x.sales), backgroundColor: PAL.series, borderRadius: 4, maxBarThickness: 16, pointStyle: 'rect' }];
+      mk('sbStores', { type: 'bar', data: { labels, datasets: ds }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'top', align: 'end', labels: { usePointStyle: true, pointStyleWidth: 14 } } }, scales: { x: { ticks: { maxRotation: 60, minRotation: 45, font: { size: 10.5 } }, grid: { display: false }, border: { color: PAL.grid } }, y: { beginAtZero: true, ticks: { callback: v => v.toLocaleString() }, border: { display: false } } } } });
       table();
     };
     root.querySelectorAll('[data-sbv]').forEach(b => b.onclick = () => { if (b.disabled) return; view.v = b.dataset.sbv; stores(); });
     table();
     const C = await loadChart(); if (!C || !root.isConnected) return;
-    C.defaults.color = '#a9b9d6'; C.defaults.font.family = "'Apple SD Gothic Neo','Malgun Gothic',sans-serif"; C.defaults.font.size = 11; C.defaults.borderColor = 'rgba(150,180,230,.10)'; C.defaults.plugins.legend.labels.boxWidth = 10; C.defaults.plugins.legend.labels.boxHeight = 10;
+    C.defaults.color = PAL.mute; C.defaults.font.family = "-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Pretendard', 'Noto Sans KR', 'Malgun Gothic', sans-serif"; C.defaults.font.size = 11.5; C.defaults.borderColor = PAL.grid; C.defaults.plugins.legend.labels.boxWidth = 10; C.defaults.plugins.legend.labels.boxHeight = 10;
+    if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) C.defaults.animation = false; // 움직임 줄이기를 켠 기기는 차트도 멈춘 채로
+    Object.assign(C.defaults.plugins.tooltip, { backgroundColor: PAL.forest, titleColor: PAL.gold, bodyColor: '#FFFFFF', padding: 10, cornerRadius: 8, boxPadding: 4 });
     stores();
     const H = (s.history && s.history.days) || {}, k = Object.keys(H).sort().slice(-14);
-    if (k.length) mk('sbTrend', { type: 'line', data: { labels: k.map(dLabel), datasets: [{ label: '실적', data: k.map(x => H[x].actual), borderColor: '#33d6ff', backgroundColor: 'rgba(51,214,255,.18)', fill: true, tension: .35, pointRadius: 3, pointBackgroundColor: '#fff' }, { label: '목표', data: k.map(x => H[x].target), borderColor: '#ff9d3a', borderDash: [5, 4], pointRadius: 0, fill: false }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'top', align: 'end' } }, scales: { y: { ticks: { callback: v => v.toLocaleString() } }, x: { grid: { display: false } } } } });
+    if (k.length) mk('sbTrend', { type: 'line', data: { labels: k.map(dLabel), datasets: [{ label: '실적', data: k.map(x => H[x].actual), borderColor: PAL.series, backgroundColor: PAL.seriesFill, fill: false, tension: .3, borderWidth: 2, pointRadius: 2.5, pointBackgroundColor: '#FFFFFF', pointBorderColor: PAL.series, pointBorderWidth: 1.5 }, { label: '목표', data: k.map(x => H[x].target), borderColor: PAL.target, backgroundColor: PAL.target, borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0, fill: false }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'top', align: 'end', labels: { usePointStyle: true, pointStyle: 'line', pointStyleWidth: 18 } } }, scales: { y: { ticks: { callback: v => v.toLocaleString() }, border: { display: false } }, x: { grid: { display: false }, border: { color: PAL.grid }, ticks: { maxRotation: 0, autoSkipPadding: 14 } } } } });
     const d = s.daily.result, m = {}; d.stores.forEach(x => { const b = brandOf(x.brand); m[b] = m[b] || { a: 0, t: 0 }; m[b].a += x.actual; m[b].t += x.target; }); const B = Object.keys(m);
-    mk('sbDonut', { type: 'doughnut', data: { labels: B, datasets: [{ data: B.map(b => m[b].a), backgroundColor: B.map(b => BRAND_COL[b] || '#9b7bff'), borderColor: 'rgba(14,22,40,.95)', borderWidth: 2 }] }, options: { responsive: true, maintainAspectRatio: false, cutout: '62%', plugins: { legend: { position: 'right' }, tooltip: { callbacks: { label: c => `${c.label} ${c.raw.toLocaleString()}천원 (${(c.raw / d.totals.actual * 100).toFixed(1)}%)` } } } } });
-    mk('sbRadar', { type: 'radar', data: { labels: B, datasets: [{ label: '달성률(%)', data: B.map(b => m[b].t ? Math.round(m[b].a / m[b].t * 100) : 0), borderColor: '#ff5fa8', backgroundColor: 'rgba(255,95,168,.25)', pointBackgroundColor: '#fff', pointRadius: 3 }, { label: '목표 100%', data: B.map(() => 100), borderColor: 'rgba(255,211,77,.8)', borderDash: [4, 3], backgroundColor: 'transparent', pointRadius: 0 }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } }, scales: { r: { min: 0, max: 120, ticks: { stepSize: 30, backdropColor: 'transparent', color: '#7f9bd0' }, grid: { color: 'rgba(150,200,255,.18)' }, angleLines: { color: 'rgba(150,200,255,.18)' }, pointLabels: { color: '#eaf3ff', font: { size: 11, weight: '600' } } } } } });
+    mk('sbDonut', { type: 'doughnut', data: { labels: B, datasets: [{ data: B.map(b => m[b].a), backgroundColor: B.map(b => BRAND_COL[b] || '#8A8F8C'), borderColor: '#FFFFFF', borderWidth: 2 }] }, options: { responsive: true, maintainAspectRatio: false, cutout: '62%', plugins: { legend: { position: 'right', labels: { color: PAL.ink } }, tooltip: { callbacks: { label: c => `${c.label} ${c.raw.toLocaleString()}천원 (${(c.raw / d.totals.actual * 100).toFixed(1)}%)` } } } } });
+    mk('sbRadar', { type: 'radar', data: { labels: B, datasets: [{ label: '달성률(%)', data: B.map(b => m[b].t ? Math.round(m[b].a / m[b].t * 100) : 0), borderColor: PAL.series, backgroundColor: PAL.radarFill, borderWidth: 2, pointBackgroundColor: '#FFFFFF', pointBorderColor: PAL.series, pointRadius: 3 }, { label: '목표 100%', data: B.map(() => 100), borderColor: PAL.target, backgroundColor: 'transparent', borderDash: [4, 3], borderWidth: 1.5, pointRadius: 0 }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, pointStyle: 'line', pointStyleWidth: 18 } } }, scales: { r: { min: 0, max: 120, ticks: { stepSize: 30, backdropColor: 'transparent', color: PAL.mute, font: { size: 10 } }, grid: { color: PAL.grid }, angleLines: { color: PAL.grid }, pointLabels: { color: PAL.ink, font: { size: 12, weight: '600' } } } } } });
   }
   window.SalesBoard = { html, draw };
 })();

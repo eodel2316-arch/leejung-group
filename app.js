@@ -54,9 +54,55 @@
   function route() { const h = location.hash.replace(/^#\/?/, ''); const [p, a] = h.split('/'); return { p: p || 'home', a: a ? decodeURIComponent(a) : '' }; }
   window.addEventListener('hashchange', render);
 
+  // ---------- 실사·점검을 그룹 앱 안에서 열기 ----------
+  // 다른 주소로 넘어가면 아이폰 홈 화면 앱이 브라우저 창(주소줄·사파리 단추)으로 열고 저장 공간도 달라 로그인을 또 묻는다.
+  // 그래서 같은 주소 아래 두 앱을 그룹 앱 화면 안(iframe)에 띄운다: 로그인 정보(localStorage·sessionStorage)를 같이 쓰고,
+  // 앱 범위(scope) 안이라 홈 화면 아이콘을 다시 추가하지 않아도 된다. 두 앱의 머리줄은 숨기고 제목·저장 상태만 그룹 앱 머리줄로 옮긴다.
+  // 뒤로 가도 화면을 닫지 않고 숨겨 둔다(입력하던 수량·점검이 날아가지 않게, 다시 열 때 바로 뜨게). 그룹 앱 로그아웃 때 닫는다.
+  const EMB = {}, EMB_DEF = { silsa: { t: '월말 실사', url: () => CFG.SILSA_PAGE }, inspect: { t: '무드 · 육부 점검', url: () => CFG.INSPECT_PAGE } };
+  // 안쪽 머리줄은 숨기고(제목·저장 상태는 그룹 머리줄로), 안쪽 로그아웃 단추도 숨김(로그아웃은 그룹 앱에서 — 안에서 하면 비밀번호를 또 묻게 됨)
+  const EMB_CSS = 'header.bar{position:absolute!important;left:-9999px!important;top:-9999px!important;visibility:hidden!important}[data-act="logout"]{display:none!important}.account{display:none!important}';  // .account = 점검 첫 화면 「지금 로그인·자동 로그인·로그아웃」 칸
+  function embDoc(e) { try { return e.frame.contentDocument; } catch (x) { return null; } }
+  function embSync(k) {
+    const e = EMB[k], d = e && embDoc(e); if (!d) return;
+    const hb = d.querySelector('header.bar'), q = s => { const x = hb && hb.querySelector(s); return x ? x.textContent.trim() : ''; };
+    e.t.textContent = q('.bar-t b') || EMB_DEF[k].t; e.s.textContent = q('.bar-t small'); e.r.textContent = q('.bar-save');
+  }
+  function embHook(k) {
+    const e = EMB[k], d = embDoc(e); if (!d || !d.documentElement) return;
+    if (!d.getElementById('grpEmbed')) { const st = d.createElement('style'); st.id = 'grpEmbed'; st.textContent = EMB_CSS; (d.head || d.documentElement).appendChild(st); }
+    if (e.mo) e.mo.disconnect();
+    let tick = 0; e.mo = new MutationObserver(() => { if (!tick) tick = requestAnimationFrame(() => { tick = 0; embSync(k); }); });
+    e.mo.observe(d.documentElement, { childList: true, subtree: true, characterData: true });
+    embSync(k);
+  }
+  function embBack(k) {
+    const e = EMB[k], d = e && embDoc(e), b = d && d.querySelector('header.bar .bar-back');
+    if (b && d.defaultView.getComputedStyle(b).display !== 'none') { b.click(); return; }  // 실사·점검 안쪽 화면이면 그 앱 안에서 한 단계 뒤로
+    location.hash = '#/';
+  }
+  function embHideAll() { Object.keys(EMB).forEach(k => { EMB[k].wrap.hidden = true; }); $app.hidden = false; }
+  function embClear() { Object.keys(EMB).forEach(k => { const e = EMB[k]; if (e.mo) e.mo.disconnect(); e.wrap.remove(); delete EMB[k]; }); $app.hidden = false; }
+  function renderEmbed(k) {
+    if (!EMB[k]) {
+      const w = document.createElement('div'); w.className = 'emb'; w.hidden = true;
+      w.innerHTML = `<header class="bar"><button class="bar-back" type="button" aria-label="뒤로"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg></button><div class="bar-t"><b></b><small></small></div><span class="bar-save"></span></header><iframe class="emb-f" title="${esc(EMB_DEF[k].t)}"></iframe>`;
+      document.body.appendChild(w);
+      const e = EMB[k] = { wrap: w, frame: w.querySelector('iframe'), t: w.querySelector('.bar-t b'), s: w.querySelector('.bar-t small'), r: w.querySelector('.bar-save') };
+      e.t.textContent = EMB_DEF[k].t;
+      w.querySelector('.bar-back').onclick = () => embBack(k);
+      e.frame.addEventListener('load', () => embHook(k));
+      e.frame.src = EMB_DEF[k].url();
+    }
+    Object.keys(EMB).forEach(x => { EMB[x].wrap.hidden = x !== k; });
+    $app.hidden = true; window.scrollTo(0, 0);
+  }
+
   function render() {
-    if (!S.ses) return renderLogin();
+    if (!S.ses) { embClear(); return renderLogin(); }
     const r = route();
+    if (r.p === 'go' && EMB_DEF[r.a]) return renderEmbed(r.a);
+    embHideAll();
     if (r.p === 'people') return renderPeople();
     if (r.p === 'p') return renderPerson(r.a);
     if (r.p === 'join') return renderJoin();
@@ -108,8 +154,8 @@
         ${none.length ? `<a class="note" href="#/people">보건증 검진일이 없는 직원 ${none.length}명 — 인원현황에서 넣어 주세요</a>` : ''}
         ${h && h.pending ? `<a class="note gold" href="#/people">${hq ? '확인 기다리는 입사·퇴사·휴직' : '본사 확인 기다리는 등록'} ${h.pending}건</a>` : ''}
         <nav class="tiles">
-          <a class="tile" href="${esc(CFG.SILSA_PAGE)}"><b>월말 실사</b><small>수량 입력 · 실사표 인쇄</small></a>
-          <a class="tile" href="${esc(CFG.INSPECT_PAGE)}"><b>무드 · 육부 점검</b><small>점검 · 조치</small></a>
+          <a class="tile" href="#/go/silsa"><b>월말 실사</b><small>수량 입력 · 실사표 인쇄</small></a>
+          <a class="tile" href="#/go/inspect"><b>무드 · 육부 점검</b><small>점검 · 조치</small></a>
           <a class="tile" href="#/people"><b>인원현황</b><small>입사 · 퇴사 · 휴직 · 보건증</small></a>
           <a class="tile lock" href="#/pay"><b>급여</b><small>급여 비밀번호 필요</small></a>
         </nav>

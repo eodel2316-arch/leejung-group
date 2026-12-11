@@ -1,0 +1,600 @@
+// 이정 그룹 앱 화면
+(function () {
+  'use strict';
+  const CFG = window.APP_CONFIG, G = window.G, Lock = G.Lock, $app = document.getElementById('app');
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const LS = { get(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }, del(k) { try { localStorage.removeItem(k); } catch (e) {} } };
+  const won = v => typeof v === 'number' ? Math.round(v).toLocaleString('ko-KR') : (v == null ? '' : String(v));
+  const todayKST = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+  const JOBS = G.JOB_ORDER, SHIFTS = ['종일', '반일', '오전', '오후'];
+  const HALL = ['점장', '부점장', '홀매니저', '홀스태프', '홀사원 (P.T)'];
+  let toastT;
+  function toast(m, long) { const t = document.getElementById('toast'); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, long ? 6000 : 2600); }
+
+  // ---------- 상태 ----------
+  const S = { ses: null, stores: CFG.STORES.map(s => ({ id: s[0], name: s[1], login: true })), home: null, people: null, reqs: null, pstore: '', showLeft: false, busy: false };
+  const SAL = { open: false }; // 급여: 화면 기억에만(저장하지 않음)
+  const storeName = id => { if (id === 'HQ') return '본사'; const s = S.stores.find(x => x.id === id); return s ? s.name : id; };
+  const isHq = () => S.ses && S.ses.role === 'hq';
+
+  // ---------- 세션 ----------
+  function loadSes() { const s = LS.get('group.session') || (function () { try { return JSON.parse(sessionStorage.getItem('group.session') || 'null'); } catch (e) { return null; } })(); return s && s.exp > Date.now() ? s : null; }
+  function saveSes(s, remember) { LS.del('group.session'); try { sessionStorage.removeItem('group.session'); } catch (e) {} if (s) { if (remember === false) sessionStorage.setItem('group.session', JSON.stringify(s)); else LS.set('group.session', s); } S.ses = s; }
+  function logout() {
+    closeSal(); saveSes(null);
+    // 같은 기기에서 다른 매장이 쓸 수 있으니 실사·점검 로그인도 함께 지움
+    ['silsa.session', 'inspect.session', 'inspect.list', 'inspect.listOwner'].forEach(k => { LS.del(k); try { sessionStorage.removeItem(k); } catch (e) {} });
+    S.home = S.people = S.reqs = null; location.hash = '#/'; render();
+  }
+
+  // ---------- 저장소 ----------
+  async function api(action, body) {
+    try { return await G.call(CFG.API_URL, Object.assign({ action, token: S.ses && S.ses.token }, body || {})); }
+    catch (e) { if (e.code === 'AUTH') { toast(e.message, true); saveSes(null); setTimeout(render, 50); } throw e; }
+  }
+  const dev = () => (navigator.userAgent.match(/iPhone|Android|Windows|Mac OS X|iPad/) || ['기기'])[0];
+  async function salApi(action, body) {
+    try { return await G.call(CFG.SAL_URL, Object.assign({ action, token: S.ses && S.ses.token, sal: SAL.sal, dev: dev() }, body || {})); }
+    catch (e) { if (e.code === 'SAL') { closeSal(); toast(e.message, true); setTimeout(render, 50); } if (e.code === 'AUTH') { saveSes(null); setTimeout(render, 50); } throw e; }
+  }
+
+  // 실사·점검 앱에도 같은 비밀번호로 로그인해 둔다(세 앱 화면이 같은 주소 아래라 저장 공간을 같이 씀)
+  async function bridgeLogin(storeId, pw, remember) {
+    if (!CFG.BRIDGE_LOGIN) return;
+    const st = S.stores.find(x => x.id === storeId) || {}, put = (k, v) => { if (remember === false) sessionStorage.setItem(k, JSON.stringify(v)); else LS.set(k, v); };
+    const sid = storeId === 'HQ' ? 'HQ' : st.silsa || storeId, iid = storeId === 'HQ' ? 'HQ' : st.inspect || storeId;
+    const jobs = [];
+    if (CFG.SILSA_API) jobs.push(G.call(CFG.SILSA_API, { action: 'login', storeId: sid, pw, remember }, 30000).then(o => put('silsa.session', { role: o.role, storeId: o.storeId, name: o.name, stores: o.stores, token: o.token, exp: Date.now() + o.days * 864e5 })).catch(() => {}));
+    if (CFG.INSPECT_API) jobs.push(G.call(CFG.INSPECT_API, { action: 'login', storeId: iid, pw, remember }, 30000).then(o => put('inspect.session', { role: o.role, storeId: o.storeId, token: o.token, exp: Date.now() + (o.days || 1) * 864e5 - 60e3 })).catch(() => {}));
+    await Promise.all(jobs);
+  }
+
+  // ---------- 화면 틀 ----------
+  const bar = (title, sub, back) => `<header class="bar">${back ? `<a class="bar-back" href="${back}" aria-label="뒤로"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg></a>` : '<img class="bar-mark" src="icons/mark-l.png" alt="">'}<div class="bar-t"><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>${S.ses ? '<button class="bar-out" data-act="logout">로그아웃</button>' : ''}</header>`;
+  function route() { const h = location.hash.replace(/^#\/?/, ''); const [p, a] = h.split('/'); return { p: p || 'home', a: a ? decodeURIComponent(a) : '' }; }
+  window.addEventListener('hashchange', render);
+
+  function render() {
+    if (!S.ses) return renderLogin();
+    const r = route();
+    if (r.p === 'people') return renderPeople();
+    if (r.p === 'p') return renderPerson(r.a);
+    if (r.p === 'join') return renderJoin();
+    if (r.p === 'pay') return renderPay();
+    return renderHome();
+  }
+
+  // ---------- 로그인 ----------
+  function renderLogin() {
+    const last = LS.get('group.lastStore') || '', keep = LS.get('group.remember') !== false;
+    $app.innerHTML = `<div class="login">
+      <img class="login-logo" src="icons/logo-h.png" alt="이정 그룹">
+      <h1>이정 그룹 앱</h1><p class="login-sub">월말 실사 · 점검 · 인원 · 급여 · 매출</p>
+      <form id="lgForm" class="sheet">
+        <label class="fl">매장<select id="lgStore" required><option value="">매장을 고르세요</option>${S.stores.filter(s => s.login !== false && s.id !== 'HQ').map(s => `<option value="${esc(s.id)}"${s.id === last ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}<option value="HQ"${last === 'HQ' ? ' selected' : ''}>본사(운영지원팀)</option></select></label>
+        <label class="fl">비밀번호<input id="lgPw" type="password" inputmode="numeric" autocomplete="current-password" required></label>
+        <label class="chk"><input id="lgKeep" type="checkbox"${keep ? ' checked' : ''}> 이 기기에서 로그인 유지(180일)</label>
+        <p id="lgErr" class="err" role="alert"></p>
+        <button id="lgBtn" class="btn pri" type="submit">들어가기</button>
+      </form>
+      <p class="hint">같은 비밀번호로 월말 실사·점검 앱에도 함께 들어갑니다.</p></div>`;
+    if (!S.listAsked) { S.listAsked = true; G.call(CFG.API_URL, { action: 'storeList' }, 20000).then(o => { if (o && o.stores) { S.stores = o.stores; LS.set('group.stores', o.stores); if (!S.ses && document.getElementById('lgStore') && !document.getElementById('lgPw').value) renderLogin(); } }).catch(() => {}); }
+    document.getElementById('lgForm').onsubmit = async e => {
+      e.preventDefault();
+      const sid = document.getElementById('lgStore').value, pw = document.getElementById('lgPw').value, keep = document.getElementById('lgKeep').checked, er = document.getElementById('lgErr'), b = document.getElementById('lgBtn');
+      if (!sid) { er.textContent = '매장을 고르세요.'; return; }
+      b.disabled = true; b.textContent = '확인 중…'; er.textContent = '';
+      try {
+        const o = await G.call(CFG.API_URL, { action: 'login', storeId: sid, pw, remember: keep });
+        if (o.stores) { S.stores = o.stores; LS.set('group.stores', o.stores); }
+        LS.set('group.lastStore', sid); LS.set('group.remember', keep);
+        saveSes({ role: o.role, storeId: o.storeId, name: o.name, token: o.token, exp: Date.now() + o.days * 864e5 - 60e3 }, keep);
+        b.textContent = '실사·점검 앱 연결 중…';
+        await bridgeLogin(sid, pw, keep);
+        location.hash = '#/'; render();
+      } catch (err) { er.textContent = err.message; b.disabled = false; b.textContent = '들어가기'; }
+    };
+  }
+
+  // ---------- 메인 ----------
+  const ddayTxt = left => left == null ? '미등록' : left > 0 ? 'D-' + left : left === 0 ? 'D-day' : 'D+' + (-left);
+  async function renderHome() {
+    const hq = isHq(), me = hq ? null : S.stores.find(x => x.id === S.ses.storeId);
+    const draw = () => {
+      const h = S.home, certs = h ? h.certs : [];
+      const soon = certs.filter(c => c.left != null), none = certs.filter(c => c.left == null);
+      $app.innerHTML = bar(S.ses.name || storeName(S.ses.storeId), hq ? '본사 · 전 매장' : '이정 그룹') + `<main class="page">
+        ${soon.length ? `<section class="alert" aria-label="보건증 만료 임박"><h2>보건증 만료 임박</h2>${soon.map(c => `<a class="al-row${c.left < 0 ? ' over' : ''}" href="#/p/${encodeURIComponent(c.pid)}"><b class="dd">${ddayTxt(c.left)}</b><span>${hq ? esc(storeName(c.storeId)) + ' · ' : ''}${esc(c.name)}</span><small>만료 ${esc(c.exp)}</small></a>`).join('')}<p class="al-foot">새 검진일을 넣으면 사라집니다.</p></section>` : ''}
+        ${none.length ? `<a class="note" href="#/people">보건증 검진일이 없는 직원 ${none.length}명 — 인원현황에서 넣어 주세요</a>` : ''}
+        ${h && h.pending ? `<a class="note gold" href="#/people">${hq ? '확인 기다리는 입사·퇴사·휴직' : '본사 확인 기다리는 등록'} ${h.pending}건</a>` : ''}
+        <nav class="tiles">
+          <a class="tile" href="${esc(CFG.SILSA_PAGE)}"><b>월말 실사</b><small>수량 입력 · 실사표 인쇄</small></a>
+          <a class="tile" href="${esc(CFG.INSPECT_PAGE)}"><b>무드 · 육부 점검</b><small>점검 · 조치</small></a>
+          <a class="tile" href="#/people"><b>인원현황</b><small>입사 · 퇴사 · 휴직 · 보건증</small></a>
+          <a class="tile lock" href="#/pay"><b>급여</b><small>급여 비밀번호 필요</small></a>
+        </nav>
+        <div id="sales">${h ? SalesBoard.html(h.sales, { myKey: me && me.salesKey }) : '<div class="loading">불러오는 중…</div>'}</div>
+      </main>`;
+      if (h) SalesBoard.draw(document.getElementById('sales'), h.sales, { myKey: me && me.salesKey });
+    };
+    draw();
+    try { S.home = await api('home'); if (route().p === 'home' && S.ses) draw(); } catch (e) { if (S.ses) { const el = document.getElementById('sales'); if (el) el.innerHTML = `<p class="err">${esc(e.message)}</p>`; } }
+  }
+
+  // ---------- 인원현황 ----------
+  const certInfo = c => { if (!c) return { left: null, exp: '' }; const d = new Date(c + 'T00:00:00Z'); d.setUTCFullYear(d.getUTCFullYear() + 1); return { exp: d.toISOString().slice(0, 10), left: Math.round((d - new Date(todayKST() + 'T00:00:00Z')) / 864e5) }; };
+  const stBadge = p => p.state === '재직' ? '' : `<span class="badge ${p.state === '휴직' ? 'b-abs' : p.state === '퇴사' ? 'b-out' : 'b-wait'}">${esc(p.state)}</span>`;
+  const KIND = { join: '입사', leave: '퇴사', absence: '휴직', back: '복직' };
+  async function loadPeople(force) {
+    if (S.people && !force) return;
+    const o = await api('people', { storeId: isHq() ? (S.pstore || '') : '' });
+    S.people = o.people; S.reqs = o.reqs;
+  }
+  function reqText(r) { const b = r.body || {}; return r.kind === 'join' ? `${b.name} · ${b.job} · ${b.shift} · 입사 ${b.join}` : r.kind === 'leave' ? `퇴사일 ${b.date}${b.reason ? ' · ' + b.reason : ''}` : r.kind === 'absence' ? `휴직 ${b.from} ~ ${b.to}${b.reason ? ' · ' + b.reason : ''}` : `복직 ${b.date || ''}`; }
+  async function renderPeople() {
+    const hq = isHq();
+    const draw = () => {
+      const list = (S.people || []).filter(p => S.showLeft ? p.state === '퇴사' : p.state !== '퇴사');
+      const pend = (S.reqs || []).filter(r => r.state === '대기');
+      const pname = pid => { const p = (S.people || []).find(x => x.id === pid); return p ? p.name : ''; };
+      const groups = {}; list.forEach(p => { const k = hq && !S.pstore ? p.storeId : (JOBS.indexOf(p.job) >= 0 ? p.job : '기타'); (groups[k] = groups[k] || []).push(p); });
+      const keys = hq && !S.pstore ? S.stores.map(s => s.id).filter(k => groups[k]) : JOBS.concat(['기타']).filter(k => groups[k]);
+      const cnt = (S.people || []).filter(p => p.state === '재직').length, abs = (S.people || []).filter(p => p.state === '휴직').length;
+      $app.innerHTML = bar('인원현황', hq ? (S.pstore ? storeName(S.pstore) : '전 매장') : storeName(S.ses.storeId), '#/') + `<main class="page">
+        ${hq ? `<label class="fl inline">매장<select id="pStore"><option value="">전 매장</option>${S.stores.filter(s => s.id !== 'HQ').map(s => `<option value="${esc(s.id)}"${S.pstore === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>` : ''}
+        <div class="sum"><span>재직 <b>${cnt}</b>명</span>${abs ? `<span>휴직 <b>${abs}</b>명</span>` : ''}<span class="sp"></span>${hq ? '<button class="btn sm" data-act="printPeople">엑셀 양식으로 인쇄</button>' : ''}<a class="btn sm pri" href="#/join">입사 등록</a></div>
+        ${pend.length ? `<section class="sheet pend"><h2>${hq ? '확인 기다리는 등록' : '본사 확인 기다리는 등록'} <small>${pend.length}건</small></h2>${pend.map(r => `<div class="pr"><div><b>${esc(KIND[r.kind] || r.kind)}</b> ${hq ? esc(storeName(r.storeId)) + ' · ' : ''}${esc(r.kind === 'join' ? '' : pname(r.pid) + ' · ')}${esc(reqText(r))}<small>${esc(r.by)} · ${esc(r.at)}</small></div>${hq ? `<div class="pr-b"><button class="btn sm pri" data-act="ok" data-id="${esc(r.id)}">확인</button><button class="btn sm" data-act="no" data-id="${esc(r.id)}">반려</button></div>` : '<span class="badge b-wait">대기</span>'}</div>`).join('')}</section>` : ''}
+        <div class="seg" role="group"><button data-act="tab" data-v="0" aria-pressed="${!S.showLeft}">재직·휴직</button><button data-act="tab" data-v="1" aria-pressed="${S.showLeft}">퇴사자</button></div>
+        ${S.people ? (keys.length ? keys.map(k => `<h3 class="grp">${esc(hq && !S.pstore ? storeName(k) : k)} <small>${groups[k].length}</small></h3><div class="sheet list">${groups[k].map(p => { const c = certInfo(p.cert); return `<a class="row" href="#/p/${encodeURIComponent(p.id)}"><div class="r-main"><b>${esc(p.name)}</b>${stBadge(p)}${p.miss ? '<span class="badge b-out">엑셀에 없음</span>' : ''}<small>${esc(hq && !S.pstore ? p.job + ' · ' : '')}${esc(p.shift)} · 입사 ${esc(p.join || '-')}${p.state === '퇴사' && p.leave ? ' · 퇴사 ' + esc(p.leave) : ''}</small></div><span class="cert ${c.left == null ? 'none' : c.left < 0 ? 'over' : c.left <= 30 ? 'soon' : ''}">${c.left == null ? '보건증 없음' : c.left <= 30 ? '보건증 ' + ddayTxt(c.left) : '보건증 ~' + esc(c.exp.slice(2))}</span></a>`; }).join('')}</div>`).join('') : '<p class="empty">사람이 없습니다.</p>') : '<div class="loading">불러오는 중…</div>'}
+      </main>`;
+      const ps = document.getElementById('pStore'); if (ps) ps.onchange = async () => { S.pstore = ps.value; S.people = null; draw(); try { await loadPeople(true); draw(); } catch (e) { toast(e.message); } };
+    };
+    draw();
+    try { await loadPeople(true); if (route().p === 'people') draw(); } catch (e) { toast(e.message); }
+  }
+  function byName() { return LS.get('group.by') || ''; }
+  function needBy(el) { const v = (el && el.value || '').trim(); if (!v) { toast('등록하는 사람 이름을 넣어 주세요.'); el && el.focus(); return null; } LS.set('group.by', v); return v; }
+
+  // 사진 줄이기(긴 변 1600px, JPEG)
+  async function shrink(file) {
+    if (!file) return '';
+    if (!/^image\//.test(file.type || 'image/')) throw new Error('사진 파일만 넣을 수 있습니다.');
+    let img;
+    try { img = await createImageBitmap(file); } catch (e) { img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('사진을 읽지 못했습니다. 다른 사진으로 해 주세요.')); i.src = URL.createObjectURL(file); }); }
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.82);
+  }
+
+  async function renderPerson(pid) {
+    const hq = isHq();
+    if (!S.people || !S.people.find(p => p.id === pid)) { $app.innerHTML = bar('직원', '', '#/people') + '<main class="page"><div class="loading">불러오는 중…</div></main>'; try { await loadPeople(true); } catch (e) { toast(e.message); return; } }
+    const p = (S.people || []).find(x => x.id === pid); if (!p) { $app.innerHTML = bar('직원', '', '#/people') + '<main class="page"><p class="empty">직원을 찾을 수 없습니다.</p></main>'; return; }
+    const c = certInfo(p.cert), open = (S.reqs || []).filter(r => r.pid === pid && r.state === '대기');
+    $app.innerHTML = bar(p.name, storeName(p.storeId), '#/people') + `<main class="page">
+      <section class="sheet kv"><div><span>직무</span><b>${esc(p.job)}</b></div><div><span>근무조</span><b>${esc(p.shift)}</b></div><div><span>입사일</span><b>${esc(p.join || '-')}</b></div><div><span>상태</span><b>${esc(p.state)}${p.state === '휴직' && p.absFrom ? ` (${esc(p.absFrom)} ~ ${esc(p.absTo)})` : ''}${p.state === '퇴사' && p.leave ? ` (${esc(p.leave)})` : ''}</b></div>${p.memo ? `<div><span>메모</span><b>${esc(p.memo)}</b></div>` : ''}<div><span>고친 때</span><b class="mute">${esc(p.at)} ${esc(p.by)}</b></div></section>
+      ${open.length ? `<p class="note gold">본사 확인 기다리는 중: ${open.map(r => esc(KIND[r.kind]) + ' ' + esc(reqText(r))).join(' / ')}</p>` : ''}
+      <h2 class="h2">보건증 <small>${c.left == null ? '검진일 없음' : `만료 ${esc(c.exp)} · ${ddayTxt(c.left)}`}</small></h2>
+      <form class="sheet form" id="certForm">
+        <label class="fl">검진일<input type="date" id="cDate" value="${esc(p.cert)}" max="${todayKST()}" required></label>
+        <label class="fl">보건증 사진 <small>(필수 · 보건증 앞면 전체가 반듯하게)</small><input type="file" id="cPhoto" accept="image/*" required></label>
+        <p class="hint">사진의 글자를 읽어 보건증(건강진단결과서)인지, 이름·검진일이 맞는지 확인합니다. 보건증이 아닌 사진은 저장되지 않습니다.</p>
+        ${p.photo ? `<button type="button" class="btn sm" data-act="photo">지금 사진 보기${p.chk ? ' (' + esc(p.chk) + ')' : ''}</button><div id="photoBox"></div>` : ''}
+        ${hq ? '<label class="chk"><input type="checkbox" id="cForce"> 글자 확인 없이 저장(본사가 사진을 직접 봄)</label>' : ''}
+        <label class="fl">등록하는 사람<input id="cBy" value="${esc(byName())}" maxlength="20" required></label>
+        <button class="btn pri" type="submit">보건증 저장</button>
+      </form>
+      ${p.state !== '퇴사' ? `<h2 class="h2">퇴사 · 휴직 <small>${hq ? '본사가 넣으면 바로 반영' : '본사 확인 뒤 반영'}</small></h2>
+      <form class="sheet form" id="moveForm">
+        <div class="seg" role="group"><button type="button" data-act="mv" data-v="leave" aria-pressed="true">퇴사</button>${p.state === '휴직' ? '<button type="button" data-act="mv" data-v="back" aria-pressed="false">복직</button>' : '<button type="button" data-act="mv" data-v="absence" aria-pressed="false">휴직</button>'}</div>
+        <div id="mvLeave"><label class="fl">퇴사일<input type="date" id="mDate"></label></div>
+        <div id="mvAbs" hidden><label class="fl">휴직 시작<input type="date" id="mFrom"></label><label class="fl">휴직 끝(예정)<input type="date" id="mTo"></label></div>
+        <div id="mvBack" hidden><label class="fl">복직일<input type="date" id="mBack" value="${todayKST()}"></label></div>
+        <label class="fl">사유 <small>(선택)</small><input id="mWhy" maxlength="100"></label>
+        <label class="fl">등록하는 사람<input id="mBy" value="${esc(byName())}" maxlength="20" required></label>
+        <button class="btn" type="submit">등록</button>
+      </form>` : ''}
+      ${hq ? `<h2 class="h2">본사 고치기</h2><form class="sheet form" id="editForm">
+        <label class="fl">이름<input id="eName" value="${esc(p.name)}" maxlength="20"></label>
+        <label class="fl">매장<select id="eStore">${S.stores.filter(s => s.id !== 'HQ').map(s => `<option value="${esc(s.id)}"${s.id === p.storeId ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+        <label class="fl">직무<select id="eJob">${JOBS.map(j => `<option${j === p.job ? ' selected' : ''}>${esc(j)}</option>`).join('')}</select></label>
+        <label class="fl">근무조<select id="eShift">${SHIFTS.map(j => `<option${j === p.shift ? ' selected' : ''}>${esc(j)}</option>`).join('')}</select></label>
+        <label class="fl">입사일<input type="date" id="eJoin" value="${esc(p.join)}"></label>
+        <label class="fl">상태<select id="eState">${['재직', '휴직', '퇴사', '입사 확인 대기'].map(j => `<option${j === p.state ? ' selected' : ''}>${esc(j)}</option>`).join('')}</select></label>
+        <label class="fl">퇴사일<input type="date" id="eLeave" value="${esc(p.leave)}"></label>
+        <label class="fl">메모<input id="eMemo" value="${esc(p.memo)}" maxlength="200"></label>
+        ${p.miss ? '<label class="chk"><input type="checkbox" id="eMiss" checked> 「엑셀에 없음」 표시 유지</label>' : ''}
+        <label class="fl">고치는 사람<input id="eBy" value="${esc(byName())}" maxlength="20" required></label>
+        <button class="btn" type="submit">고친 내용 저장</button></form>` : ''}
+    </main>`;
+    const after = async msg => { toast(msg); await loadPeople(true); renderPerson(pid); };
+    document.getElementById('certForm').onsubmit = async e => {
+      e.preventDefault(); const by = needBy(document.getElementById('cBy')); if (!by) return;
+      const file = document.getElementById('cPhoto').files[0]; if (!file) return toast('보건증 사진을 넣어 주세요.');
+      const btn = e.target.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = '보건증 사진 확인 중…';
+      try { const photo = await shrink(file); const fc = document.getElementById('cForce'); await api('cert', { pid, cert: document.getElementById('cDate').value, photo, by, force: !!(fc && fc.checked) }); await after('보건증을 확인하고 저장했습니다.'); }
+      catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = '보건증 저장'; }
+    };
+    const mf = document.getElementById('moveForm');
+    if (mf) {
+      let kind = 'leave';
+      mf.querySelectorAll('[data-act="mv"]').forEach(b => b.onclick = () => { kind = b.dataset.v; mf.querySelectorAll('[data-act="mv"]').forEach(x => x.setAttribute('aria-pressed', x === b)); document.getElementById('mvLeave').hidden = kind !== 'leave'; document.getElementById('mvAbs').hidden = kind !== 'absence'; document.getElementById('mvBack').hidden = kind !== 'back'; });
+      mf.onsubmit = async e => {
+        e.preventDefault(); const by = needBy(document.getElementById('mBy')); if (!by) return;
+        const q = { kind, pid, by, reason: document.getElementById('mWhy').value, date: kind === 'back' ? document.getElementById('mBack').value : document.getElementById('mDate').value, from: document.getElementById('mFrom').value, to: document.getElementById('mTo').value };
+        if (kind === 'leave' && !q.date) return toast('퇴사일을 넣어 주세요.');
+        if (kind === 'absence' && (!q.from || !q.to)) return toast('휴직 기간을 넣어 주세요.');
+        if (!confirm(`${p.name} ${KIND[kind]} 등록할까요?${hq ? '' : '\n본사가 확인하면 반영됩니다.'}`)) return;
+        try { const o = await api('register', q); await after(o.dup ? '이미 같은 등록이 있습니다.' : hq ? '반영했습니다.' : '등록했습니다. 본사 확인을 기다립니다.'); } catch (err) { toast(err.message, true); }
+      };
+    }
+    const ef = document.getElementById('editForm');
+    if (ef) ef.onsubmit = async e => {
+      e.preventDefault(); const by = needBy(document.getElementById('eBy')); if (!by) return;
+      const v = id => document.getElementById(id).value, fields = { name: v('eName'), storeId: v('eStore'), job: v('eJob'), shift: v('eShift'), join: v('eJoin'), state: v('eState'), leave: v('eLeave'), memo: v('eMemo') };
+      const miss = document.getElementById('eMiss'); if (p.miss) fields.miss = !!(miss && miss.checked);
+      try { await api('editPerson', { pid, fields, by }); await after('고쳤습니다.'); } catch (err) { toast(err.message, true); }
+    };
+  }
+
+  async function renderJoin() {
+    const hq = isHq();
+    $app.innerHTML = bar('입사 등록', hq ? '본사가 넣으면 바로 재직' : '본사 확인 뒤 재직', '#/people') + `<main class="page"><form class="sheet form" id="joinForm">
+      ${hq ? `<label class="fl">매장<select id="jStore" required><option value="">매장을 고르세요</option>${S.stores.filter(s => s.id !== 'HQ').map(s => `<option value="${esc(s.id)}"${S.pstore === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>` : ''}
+      <label class="fl">이름<input id="jName" maxlength="20" required autocomplete="off"></label>
+      <label class="fl">직무<select id="jJob" required><option value="">고르세요</option>${JOBS.map(j => `<option>${esc(j)}</option>`).join('')}</select></label>
+      <label class="fl">근무조<select id="jShift" required><option value="">고르세요</option>${SHIFTS.map(j => `<option>${esc(j)}</option>`).join('')}</select></label>
+      <label class="fl">입사일<input type="date" id="jDate" required></label>
+      <h3 class="sub">보건증 <small>있으면 검진일과 사진을 함께</small></h3>
+      <label class="fl">검진일<input type="date" id="jCert" max="${todayKST()}"></label>
+      <label class="fl">보건증 사진 <small>(보건증 앞면 전체가 반듯하게)</small><input type="file" id="jPhoto" accept="image/*"></label>
+      ${hq ? '<label class="chk"><input type="checkbox" id="jForce"> 글자 확인 없이 저장(본사가 사진을 직접 봄)</label>' : ''}
+      <h3 class="sub">급여</h3>
+      <div id="jPay"><p class="loading">급여 칸 준비 중…</p></div>
+      <label class="fl">등록하는 사람<input id="jBy" value="${esc(byName())}" maxlength="20" required></label>
+      <p class="hint">주민번호·계좌·연락처는 넣지 않습니다.</p>
+      <button class="btn pri" type="submit">입사 등록</button></form></main>`;
+    // 급여 칸: 급여(관리자) 비밀번호가 있는 매장만. 없으면 본사가 넣음
+    let payOn = false;
+    salApi('status').then(st => {
+      const box = document.getElementById('jPay'); if (!box) return;
+      payOn = !!st.hasPw;
+      box.innerHTML = payOn ? payFields('j', null) + `<label class="fl">관리자(급여) 비밀번호 <small>${hq ? '본사 급여 비밀번호' : '이 매장 급여 비밀번호'}</small><input id="jApw" type="password" autocomplete="off" required></label>`
+        : `<p class="note">${hq ? '본사 급여 비밀번호를 먼저 정해야 급여를 넣을 수 있습니다(급여 화면).' : '이 매장 급여 비밀번호가 아직 없어 급여는 본사가 넣습니다.'}</p>`;
+      bindPayFields('j');
+    }).catch(err => { const box = document.getElementById('jPay'); if (box) box.innerHTML = `<p class="err">${esc(err.message)}</p>`; });
+    document.getElementById('joinForm').onsubmit = async e => {
+      e.preventDefault(); const by = needBy(document.getElementById('jBy')); if (!by) return;
+      const v = id => document.getElementById(id).value, sid = hq ? v('jStore') : S.ses.storeId, name = v('jName').trim();
+      const file = document.getElementById('jPhoto').files[0];
+      if (!!v('jCert') !== !!file) return toast('보건증은 검진일과 사진을 함께 넣어 주세요(없으면 둘 다 비워 두기).');
+      let pay = null;
+      if (payOn) { try { pay = readPayFields('j'); } catch (err) { return toast(err.message); } if (!v('jApw')) return toast('관리자(급여) 비밀번호를 넣어 주세요.'); }
+      const btn = e.target.querySelector('[type=submit]'); btn.disabled = true;
+      try {
+        if (pay) { btn.textContent = '관리자 비밀번호 확인 중…'; await unlockSal(v('jApw')); }
+        btn.textContent = file ? '보건증 사진 확인 중…' : '저장 중…';
+        const photo = await shrink(file), jf = document.getElementById('jForce');
+        const o = await api('register', { kind: 'join', storeId: hq ? sid : '', name, job: v('jJob'), shift: v('jShift'), join: v('jDate'), cert: v('jCert'), photo, force: !!(jf && jf.checked), by });
+        let msg = o.dup ? '이미 같은 사람이 등록돼 있습니다.' : hq ? '입사 등록했습니다.' : '입사 등록했습니다. 본사 확인을 기다립니다.';
+        if (pay && !o.dup) {
+          try {
+            await savePayFor(sid, d => d.rows.push({ rid: 'a' + Date.now().toString(36), pid: o.person.id, no: '', name, join: v('jDate'), joinRaw: '', shift: v('jShift'), job: v('jJob'), w: pay.w, m: pay.m, y: pay.y, added: todayKST(), pending: !hq, hist: [{ at: todayKST(), what: '입사', to: pay, by }] }), v('jApw'), by, '입사 1명');
+            msg += ' 급여도 저장했습니다.';
+          } catch (err) { msg = '입사는 등록했지만 급여는 저장하지 못했습니다: ' + err.message; }
+        }
+        closeSal(); toast(msg, true);
+        S.people = null; location.hash = '#/people';
+      } catch (err) { closeSal(); toast(err.message, true); btn.disabled = false; btn.textContent = '입사 등록'; }
+    };
+  }
+
+  // ---------- 급여 ----------
+  function closeSal() { clearTimeout(SAL.timer); for (const k in SAL) delete SAL[k]; SAL.open = false; }
+  function touchSal() { clearTimeout(SAL.timer); SAL.timer = setTimeout(() => { closeSal(); if (route().p === 'pay') { toast('30분이 지나 급여 화면을 닫았습니다.', true); render(); } }, (CFG.SAL_IDLE_MIN || 30) * 60e3); }
+  async function renderPay() {
+    const hq = isHq();
+    if (!SAL.open) {
+      $app.innerHTML = bar('급여', hq ? '본사 · 전 매장' : storeName(S.ses.storeId), '#/') + `<main class="page"><div class="loading">확인 중…</div></main>`;
+      let st; try { st = await salApi('status'); } catch (e) { $app.querySelector('.page').innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+      if (route().p !== 'pay') return;
+      const first = hq && !st.hasPw;
+      $app.querySelector('.page').innerHTML = `<form class="sheet form" id="salForm">
+        <h2 class="h2 top">${first ? '본사 급여 비밀번호 정하기' : '급여 비밀번호'}</h2>
+        ${!hq && !st.hasPw ? '<p class="empty">이 매장 급여 비밀번호가 아직 정해지지 않았습니다. 본사에 문의해 주세요.</p>' : `
+        ${first ? '<p class="hint">처음 한 번만 정합니다. 매장 로그인 비밀번호와 다르게, 6자 이상으로 정해 주세요. 잊으면 급여를 다시 올려야 합니다.</p>' : ''}
+        ${st.lockedUntil ? `<p class="err">비밀번호를 5번 틀려 ${esc(st.lockedUntil)}까지 잠겨 있습니다.</p>` : ''}
+        <label class="fl">${first ? '새 급여 비밀번호' : '급여 비밀번호'}<input id="spw" type="password" autocomplete="off" required></label>
+        ${first ? '<label class="fl">한 번 더<input id="spw2" type="password" autocomplete="off" required></label><label class="fl">정하는 사람<input id="sby" value="' + esc(byName()) + '" maxlength="20" required></label>' : ''}
+        <button class="btn pri" type="submit">${first ? '정하고 열기' : '급여 열기'}</button>
+        <p class="hint">급여 화면은 30분 뒤 저절로 닫힙니다. 열 때마다 기록이 남습니다.</p>`}
+      </form>${st.uploaded ? `<p class="hint">급여 자료 올린 때: ${esc(st.uploaded)}</p>` : hq ? '<p class="hint">아직 올린 급여 엑셀이 없습니다.</p>' : ''}`;
+      const f = document.getElementById('salForm').querySelector('input') && document.getElementById('salForm');
+      if (f) f.onsubmit = async e => {
+        e.preventDefault(); const pw = document.getElementById('spw').value, btn = f.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = '여는 중…';
+        try {
+          if (first) {
+            if (pw !== document.getElementById('spw2').value) throw new Error('두 번 넣은 비밀번호가 다릅니다.');
+            const by = needBy(document.getElementById('sby')); if (!by) throw new Error('정하는 사람 이름을 넣어 주세요.');
+            const o = await salApi('unlock', { pw: '' }); if (!o.first) throw new Error('이미 본사 급여 비밀번호가 있습니다. 새로 고쳐 주세요.');
+            SAL.sal = o.sal; const salt = Lock.newSalt(), wk = await Lock.wrapKeyFrom(pw, o.pepper, salt);
+            await salApi('setPw', { target: 'HQ', pw, salt, wrap: {}, by });
+            Object.assign(SAL, { open: true, t: 'HQ', wk, keys: {}, data: {}, payAt: {}, peppers: o.peppers || { HQ: o.pepper }, origRaw: null, at: '' });
+          } else await unlockSal(pw);
+          touchSal(); render();
+        } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = first ? '정하고 열기' : '급여 열기'; }
+      };
+      return;
+    }
+    touchSal();
+    if (hq) return renderPayHq();
+    const d = SAL.data[S.ses.storeId];
+    $app.innerHTML = bar('급여', storeName(S.ses.storeId), '#/') + `<main class="page">
+      <div class="sum"><span>${d ? '기준 ' + esc(d.dataDate || '') : ''}</span><span class="sp"></span><button class="btn sm" data-act="print">엑셀 양식으로 인쇄</button><button class="btn sm" data-act="salClose">급여 닫기</button></div>
+      <div id="payEditBox"></div>
+      ${d ? `<div class="paywrap">${payBlock(d, { edit: true })}</div>` : '<p class="empty">본사가 아직 이 매장 급여를 올리지 않았습니다.</p>'}</main>`;
+  }
+  async function unlockSal(pw) {
+    const o = await salApi('unlock', { pw });
+    if (o.first) throw new Error('본사 급여 비밀번호를 먼저 정해야 합니다.');
+    SAL.sal = o.sal; const wk = await Lock.wrapKeyFrom(pw, o.pepper, o.salt), keys = {}, data = {};
+    for (const k of o.keys) if (k.wrap) keys[k.storeId] = await Lock.unwrap(wk, k.wrap);
+    const payAt = {};
+    for (const p of o.pay) if (keys[p.storeId]) { data[p.storeId] = await Lock.decJSON(keys[p.storeId], p.enc); payAt[p.storeId] = p.at; (data[p.storeId].rows || []).forEach((r, i) => { if (!r.rid) r.rid = 'x' + i; }); }
+    let origRaw = null; if (o.origWrap) try { origRaw = await Lock.unwrap(wk, o.origWrap); } catch (e) {}
+    Object.assign(SAL, { open: true, t: isHq() ? 'HQ' : S.ses.storeId, wk, keys, data, payAt, peppers: o.peppers || { [isHq() ? 'HQ' : S.ses.storeId]: o.pepper }, origRaw, at: o.uploaded || (o.pay[0] || {}).at || '' });
+  }
+
+  // 엑셀과 같은 칸: No · 성명 · 입사일 · 근무조 · 주 · 월 · 연봉, 직무별 줄
+  function payBlock(d, opt) {
+    const ed = !!(opt && opt.edit), cols = d.cols && d.cols.length === 7 ? d.cols : ['No', '성명', '입사일', '근무조', '주', '월', '연봉'];
+    const rows = d.rows || [], jobs = []; rows.forEach(r => { if (jobs.indexOf(r.job) < 0) jobs.push(r.job); });
+    jobs.sort((a, b) => (JOBS.indexOf(a) < 0 ? 99 : JOBS.indexOf(a)) - (JOBS.indexOf(b) < 0 ? 99 : JOBS.indexOf(b)));
+    const sum = k => rows.reduce((t, r) => t + (typeof r[k] === 'number' ? r[k] : 0), 0);
+    const by = s => rows.filter(r => r.shift === s).length, hall = rows.filter(r => HALL.indexOf(r.job) >= 0), kit = rows.filter(r => HALL.indexOf(r.job) < 0);
+    return `<table class="pay"><caption>${esc(d.label || storeName(d.storeId))}</caption>
+      <thead><tr><th>직무</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}${ed ? '<th></th>' : ''}</tr></thead><tbody>
+      ${jobs.map(j => rows.filter(r => r.job === j).map((r, i, a) => `<tr${i === 0 ? ' class="jfirst"' : ''}>${i === 0 ? `<th class="job" rowspan="${a.length}">${esc(j)}</th>` : ''}<td>${esc(r.no)}</td><td class="nm">${esc(r.name)}</td><td>${esc(r.join || r.joinRaw)}</td><td>${esc(r.shift)}</td><td class="n">${won(r.w)}</td><td class="n">${won(r.m)}</td><td class="n">${won(r.y)}</td>${ed ? `<td class="ed">${r.added ? `<span class="badge ${r.pending ? 'b-wait' : 'b-abs'}">${r.pending ? '확인 전' : '신규'}</span>` : ''}${r.hist && r.hist.some(h => h.what === '수정') ? '<span class="badge b-abs">변동</span>' : ''}<button type="button" class="btn sm" data-act="payEdit" data-sid="${esc(d.storeId)}" data-rid="${esc(r.rid)}">수정</button></td>` : ''}</tr>`).join('')).join('')}
+      </tbody><tfoot>
+        <tr><th>합계</th><td colspan="4">${rows.length}명</td><td class="n">${won(sum('w'))}</td><td class="n">${won(sum('m'))}</td><td class="n">${won(sum('y'))}</td>${ed ? '<td></td>' : ''}</tr>
+        <tr><th>현재 인원</th><td colspan="${7 + ed}">종일 ${by('종일')} · 반일 ${by('반일')} · 오전 ${by('오전')} · 오후 ${by('오후')} · 총 ${rows.length}</td></tr>
+        <tr><th>홀 / 주방</th><td colspan="${7 + ed}">홀 ${hall.length}명 · 월 ${won(hall.reduce((t, r) => t + (+r.m || 0), 0))} / 주방 ${kit.length}명 · 월 ${won(kit.reduce((t, r) => t + (+r.m || 0), 0))}</td></tr>
+      </tfoot></table>`;
+  }
+  // 급여 입력 칸(입사·수정 같이 씀): 주 근무일수 · 월급(원) · 연봉(월×12 자동)
+  function payFields(px, r) {
+    const w = r && typeof r.w === 'number' ? r.w : 5, m = r && typeof r.m === 'number' ? r.m : '';
+    return `<label class="fl">주 근무일수<select id="${px}W">${[1, 2, 3, 4, 5, 6, 7].map(n => `<option value="${n}"${n === w ? ' selected' : ''}>주 ${n}일</option>`).join('')}</select></label>
+      <label class="fl">월 급여 <small>(원)</small><input id="${px}M" inputmode="numeric" autocomplete="off" value="${m === '' ? '' : won(m)}" required></label>
+      <p class="hint" id="${px}Y">연봉(월 × 12): ${m === '' ? '-' : won(m * 12) + '원'}</p>`;
+  }
+  function bindPayFields(px) {
+    const mi = document.getElementById(px + 'M'); if (!mi) return;
+    mi.oninput = () => { const n = Number(mi.value.replace(/[^0-9]/g, '')); document.getElementById(px + 'Y').textContent = '연봉(월 × 12): ' + (n ? won(n * 12) + '원' : '-'); };
+    mi.onblur = () => { const n = Number(mi.value.replace(/[^0-9]/g, '')); if (n) mi.value = won(n); };
+  }
+  function readPayFields(px) {
+    const m = Number(document.getElementById(px + 'M').value.replace(/[^0-9]/g, '')), w = Number(document.getElementById(px + 'W').value);
+    if (!m) throw new Error('월 급여를 넣어 주세요.');
+    if (m < 100000 || m > 50000000) throw new Error('월 급여는 원 단위로 넣어 주세요(예: 2,800,000).');
+    return { w, m, y: m * 12 };
+  }
+  // 한 매장 급여를 고쳐 다시 잠가 올림. 관리자(급여) 비밀번호는 저장소가 매번 다시 확인한다.
+  async function savePayFor(sid, mutate, pw, by, what) {
+    let raw = SAL.keys && SAL.keys[sid], newKey = null;
+    if (!raw) { if (!isHq()) throw new Error('이 매장 급여 열쇠가 없습니다. 본사에 문의해 주세요.'); raw = Lock.newRaw(); newKey = { hq: await Lock.wrap(SAL.wk, raw) }; }
+    const d = JSON.parse(JSON.stringify(SAL.data[sid] || { storeId: sid, label: storeName(sid), cols: ['No', '성명', '입사일', '근무조', '주', '월', '연봉'], rows: [], dataDate: '' }));
+    mutate(d);
+    const enc = await Lock.encJSON(raw, d);
+    const r = await salApi('savePay', { storeId: sid, enc, base: (SAL.payAt || {})[sid] || '', pw, by, what, newKey });
+    SAL.keys[sid] = raw; SAL.data[sid] = d; (SAL.payAt = SAL.payAt || {})[sid] = r.at; if (r.pepper) SAL.peppers[sid] = r.pepper;
+  }
+  function payEditForm(sid, rid) {
+    const d = SAL.data[sid], r = d && d.rows.find(x => x.rid === rid), box = document.getElementById('payEditBox'); if (!r || !box) return;
+    const hist = (r.hist || []).slice().reverse();
+    box.innerHTML = `<form class="sheet form edit-pay" id="peForm"><h2 class="h2 top">급여 수정 <small>${esc(storeName(sid))} · ${esc(r.job)} · ${esc(r.name)}</small></h2>
+      <p class="hint">지금: 주 ${esc(r.w)}일 · 월 ${won(r.m)}원 · 연봉 ${won(r.y)}원</p>
+      ${payFields('pe', r)}
+      <label class="fl">적용 시작일<input type="date" id="peFrom" value="${todayKST()}" required></label>
+      <label class="fl">사유 <small>(선택)</small><input id="peWhy" maxlength="60"></label>
+      <label class="fl">바꾸는 사람<input id="peBy" value="${esc(byName())}" maxlength="20" required></label>
+      <label class="fl">관리자(급여) 비밀번호 <small>바꿀 때마다 다시 넣습니다</small><input id="pePw" type="password" autocomplete="off" required></label>
+      <div class="row-b"><button class="btn pri" type="submit">적용</button><button class="btn" type="button" data-act="payEditClose">닫기</button></div>
+      ${hist.length ? `<h3 class="sub">변동 기록</h3><table class="mini"><thead><tr><th>날짜</th><th>내용</th><th>월</th><th>누가</th></tr></thead><tbody>${hist.map(h => `<tr><td>${esc(h.from || h.at)}</td><td>${esc(h.what)}${h.why ? ' · ' + esc(h.why) : ''}</td><td>${h.old ? won(h.old.m) + ' → ' : ''}${h.to ? won(h.to.m) : ''}</td><td>${esc(h.by)}</td></tr>`).join('')}</tbody></table>` : ''}
+    </form>`;
+    bindPayFields('pe'); box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document.getElementById('peForm').onsubmit = async e => {
+      e.preventDefault(); const by = needBy(document.getElementById('peBy')); if (!by) return;
+      let pay; try { pay = readPayFields('pe'); } catch (err) { return toast(err.message); }
+      if (pay.m === r.m && pay.w === r.w) return toast('바뀐 것이 없습니다.');
+      const pw = document.getElementById('pePw').value, from = document.getElementById('peFrom').value, why = document.getElementById('peWhy').value.trim();
+      if (!confirm(`${r.name} 급여를 월 ${won(r.m)}원 → ${won(pay.m)}원(주 ${pay.w}일)으로 바꿀까요?`)) return;
+      const btn = e.target.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = '적용 중…';
+      try {
+        await savePayFor(sid, dd => { const x = dd.rows.find(y => y.rid === rid); x.hist = x.hist || []; x.hist.push({ at: todayKST(), from, what: '수정', why, old: { w: x.w, m: x.m, y: x.y }, to: pay, by }); x.w = pay.w; x.m = pay.m; x.y = pay.y; }, pw, by, '급여 수정 1명');
+        toast(r.name + ' 급여를 바꿨습니다.'); render();
+      } catch (err) { toast(err.message, true); if (SAL.open) { btn.disabled = false; btn.textContent = '적용'; } }
+    };
+  }
+  // 인원현황 인쇄(본사만): 급여 엑셀과 같은 모양에서 주·월·연봉만 뺌. 법인 본부 4곳은 넣지 않음
+  function peopleBlock(sid, list) {
+    const jobs = []; list.forEach(p => { if (jobs.indexOf(p.job) < 0) jobs.push(p.job); });
+    jobs.sort((a, b) => (JOBS.indexOf(a) < 0 ? 99 : JOBS.indexOf(a)) - (JOBS.indexOf(b) < 0 ? 99 : JOBS.indexOf(b)));
+    let no = 0; const by = s => list.filter(p => p.shift === s).length, hall = list.filter(p => HALL.indexOf(p.job) >= 0).length, abs = list.filter(p => p.state === '휴직').length;
+    return `<table class="pay ppl"><caption>${esc(storeName(sid))}</caption>
+      <thead><tr><th>직무</th><th>No</th><th>성명</th><th>입사일</th><th>근무조</th></tr></thead><tbody>
+      ${jobs.map(j => list.filter(p => p.job === j).sort((a, b) => String(a.join).localeCompare(String(b.join))).map((p, i, a) => `<tr${i === 0 ? ' class="jfirst"' : ''}>${i === 0 ? `<th class="job" rowspan="${a.length}">${esc(j)}</th>` : ''}<td>${++no}</td><td class="nm">${esc(p.name)}${p.state === '휴직' ? ' (휴직)' : p.state !== '재직' ? ' (' + esc(p.state) + ')' : ''}</td><td>${esc(p.join || '')}</td><td>${esc(p.shift)}</td></tr>`).join('')).join('')}
+      </tbody><tfoot>
+        <tr><th>현재 인원</th><td colspan="4">종일 ${by('종일')} · 반일 ${by('반일')} · 오전 ${by('오전')} · 오후 ${by('오후')} · 총 ${list.length}${abs ? ` (휴직 ${abs})` : ''}</td></tr>
+        <tr><th>홀 / 주방</th><td colspan="4">홀 ${hall}명 / 주방 ${list.length - hall}명</td></tr>
+      </tfoot></table>`;
+  }
+  async function printPeople() {
+    if (!isHq()) return;
+    let all = S.people;
+    if (S.pstore) { try { all = (await api('people', { storeId: S.pstore })).people; } catch (e) { return toast(e.message, true); } }
+    const live = (all || []).filter(p => p.state !== '퇴사' && !/^corp-/.test(p.storeId));
+    const ids = S.stores.map(s => s.id).filter(id => id !== 'HQ' && !/^corp-/.test(id) && (!S.pstore || id === S.pstore) && live.some(p => p.storeId === id));
+    if (!ids.length) return toast('인쇄할 인원이 없습니다.');
+    printBlocks(ids.map(id => `<div class="pb">${peopleBlock(id, live.filter(p => p.storeId === id))}</div>`).join(''), `매장별 직급별 인원현황 (${todayKST()} 기준 · 재직 ${live.filter(p => ids.indexOf(p.storeId) >= 0).length}명)`);
+  }
+  function printPay(ids, title) {
+    printBlocks(ids.filter(id => SAL.data[id]).map(id => `<div class="pb">${payBlock(SAL.data[id])}</div>`).join(''), title);
+  }
+  function printBlocks(blocks, title) {
+    const w = window.open('', '_blank'); if (!w) { toast('팝업이 막혔습니다. 팝업을 허용해 주세요.', true); return; }
+    w.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${esc(title)}</title><link rel="stylesheet" href="${location.href.split('#')[0].replace(/[^/]*$/, '')}style.css"><style>@page{size:A4 landscape;margin:8mm}body{background:#fff;margin:0}</style></head><body class="printing"><h1 class="ph">${esc(title)}</h1><div class="pgrid">${blocks}</div><script>setTimeout(function(){print()},400)<\/script></body></html>`);
+    w.document.close();
+  }
+
+  function renderPayHq() {
+    const ids = Object.keys(SAL.data), stores = S.stores.filter(s => s.id !== 'HQ' && SAL.data[s.id]);
+    const pick = LS.get('group.payStore') || '', show = pick && SAL.data[pick] ? [pick] : stores.map(s => s.id);
+    $app.innerHTML = bar('급여', '본사 · 전 매장', '#/') + `<main class="page wide">
+      <div class="sum"><span>${ids.length ? `${ids.length}곳 · 올린 때 ${esc(SAL.at || '-')}` : '올린 급여 없음'}</span><span class="sp"></span><button class="btn sm" data-act="salClose">급여 닫기</button></div>
+      <div class="hq-tools">
+        <button class="btn sm pri" data-act="upload">급여 엑셀 올리기</button>
+        ${ids.length ? '<button class="btn sm" data-act="printAll">전 매장 인쇄(엑셀 양식)</button>' : ''}
+        ${SAL.origRaw ? '<button class="btn sm" data-act="orig">올린 원본 엑셀 내려받기</button>' : ''}
+        <button class="btn sm" data-act="pwMgr">급여 비밀번호 관리</button>
+        <button class="btn sm" data-act="salLog">열람 기록</button>
+      </div>
+      <div id="hqPanel"></div>
+      <div id="payEditBox"></div>
+      ${ids.length ? `<label class="fl inline">매장<select id="payStore"><option value="">전 매장</option>${stores.map(s => `<option value="${esc(s.id)}"${pick === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+      ${show.length === 1 ? '<button class="btn sm" data-act="printOne">이 매장 인쇄</button>' : ''}
+      <div class="paygrid">${show.map(id => `<div class="paywrap">${payBlock(SAL.data[id], { edit: true })}</div>`).join('')}</div>` : ''}
+    </main>`;
+    const ps = document.getElementById('payStore'); if (ps) ps.onchange = () => { LS.set('group.payStore', ps.value); renderPayHq(); };
+  }
+
+  async function hqPanel(kind) {
+    const el = document.getElementById('hqPanel'); if (!el) return;
+    if (kind === 'upload') {
+      el.innerHTML = `<section class="sheet form"><h2 class="h2 top">급여 엑셀 올리기</h2>
+        <p class="hint">「매장별직급별급여현황」 엑셀을 고르면 이 화면 안에서 읽고, 급여는 매장별로 잠가서 올립니다. 이름·직무·근무조·입사일은 인원현황에도 반영됩니다.</p>
+        <p class="err" id="upWarn"></p>
+        <input type="file" id="upFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><div id="upOut"></div></section>`;
+      salApi('status').then(st => { const w = document.getElementById('upWarn'); if (w && st.edits) w.textContent = `엑셀을 올린 뒤 화면에서 바꾼 급여(입사·수정)가 ${st.edits}건 있습니다. 다시 올리면 엑셀 내용으로 바뀌니, 엑셀에도 반영됐는지 먼저 확인해 주세요.`; }).catch(() => {});
+      document.getElementById('upFile').onchange = e => readUpload(e.target.files[0]);
+    }
+    if (kind === 'pwMgr') {
+      let st = {}; try { st = await salApi('status'); } catch (e) { return; }
+      const set = {}; (st.pwSet || []).forEach(x => set[x.target] = x.at);
+      el.innerHTML = `<section class="sheet form"><h2 class="h2 top">급여 비밀번호 관리</h2>
+        <p class="hint">매장 급여 비밀번호는 그 매장 급여만 엽니다. 매장 로그인 비밀번호·본사 급여 비밀번호와 다르게, 6자 이상으로 정해 주세요. 바꾸면 예전 비밀번호는 바로 못 씁니다.</p>
+        <table class="mini"><thead><tr><th>대상</th><th>정한 때</th><th></th></tr></thead><tbody>
+        ${['HQ'].concat(S.stores.filter(s => s.id !== 'HQ' && s.login !== false).map(s => s.id)).map(id => `<tr><td>${esc(storeName(id))}</td><td>${esc(set[id] || '없음')}</td><td>${id === 'HQ' || SAL.keys[id] ? `<button class="btn sm" data-act="setPw" data-id="${esc(id)}">${set[id] ? '바꾸기' : '정하기'}</button>` : '<small class="mute">급여 올린 뒤</small>'}</td></tr>`).join('')}
+        </tbody></table><div id="pwBox"></div></section>`;
+    }
+    if (kind === 'salLog') {
+      let o; try { o = await salApi('log', { n: 200 }); } catch (e) { return; }
+      el.innerHTML = `<section class="sheet"><h2 class="h2 top">열람 기록 <small>최근 200건</small></h2>
+        ${o.locks.length ? `<p class="err">잠긴 곳: ${o.locks.map(l => `${esc(storeName(l.target))}(${esc(l.until)}까지) <button class="btn sm" data-act="unlockReset" data-id="${esc(l.target)}">풀기</button>`).join(' ')}</p>` : ''}
+        <table class="mini"><thead><tr><th>시각</th><th>누가</th><th>무엇</th><th>결과</th><th>기기</th></tr></thead><tbody>${o.log.map(r => `<tr><td>${esc(r.at)}</td><td>${esc(storeName(r.who))}</td><td>${esc(r.what)}</td><td>${esc(r.result)}</td><td>${esc(r.dev)}</td></tr>`).join('')}</tbody></table></section>`;
+    }
+  }
+  function pwForm(id) {
+    const box = document.getElementById('pwBox'); if (!box) return;
+    box.innerHTML = `<form id="pwF" class="form"><h3>${esc(storeName(id))} 급여 비밀번호</h3>
+      <label class="fl">새 비밀번호<input id="np1" type="password" autocomplete="new-password" required minlength="6"></label>
+      <label class="fl">한 번 더<input id="np2" type="password" autocomplete="new-password" required></label>
+      <label class="fl">정하는 사람<input id="npBy" value="${esc(byName())}" maxlength="20" required></label>
+      <button class="btn pri" type="submit">저장</button></form>`;
+    document.getElementById('pwF').onsubmit = async e => {
+      e.preventDefault(); const pw = document.getElementById('np1').value, by = needBy(document.getElementById('npBy')); if (!by) return;
+      if (pw !== document.getElementById('np2').value) return toast('두 번 넣은 비밀번호가 다릅니다.');
+      try {
+        if (id !== 'HQ') { const c = await api('checkPw', { storeId: id, pw }); if (c.same) throw new Error('매장 로그인 비밀번호와 같습니다. 다르게 정해 주세요.'); }
+        const salt = Lock.newSalt(), pep = SAL.peppers[id]; if (!pep) throw new Error('급여 화면을 닫았다가 다시 열어 주세요.');
+        const wk = await Lock.wrapKeyFrom(pw, pep, salt), wrap = {};
+        if (id === 'HQ') { for (const k in SAL.keys) wrap[k] = await Lock.wrap(wk, SAL.keys[k]); if (SAL.origRaw) wrap.__orig = await Lock.wrap(wk, SAL.origRaw); }
+        else wrap[id] = await Lock.wrap(wk, SAL.keys[id]);
+        await salApi('setPw', { target: id, pw, salt, wrap, by });
+        if (id === 'HQ') SAL.wk = wk;
+        toast(storeName(id) + ' 급여 비밀번호를 저장했습니다.'); hqPanel('pwMgr');
+      } catch (err) { toast(err.message, true); }
+    };
+  }
+
+  let UP = null; // 읽은 엑셀(올리기 전까지만 화면 기억에)
+  async function readUpload(file) {
+    const out = document.getElementById('upOut'); if (!file) return;
+    out.innerHTML = '<div class="loading">엑셀 읽는 중…</div>';
+    try {
+      const buf = await file.arrayBuffer(), x = await G.readXlsx(buf), pr = G.parsePayroll(x), rows = G.peopleRows(pr);
+      const pv = await api('importPeople', { rows, apply: false });
+      UP = { file, buf, pr, rows };
+      const stores = pr.order.filter(id => pr.stores[id].rows.length);
+      out.innerHTML = `<div class="up-sum"><p><b>${esc(file.name)}</b> · 시트 「${esc(x.sheet)}」 · 기준 ${esc(pr.dataDate || '-')}</p>
+        <p>${stores.length}곳 · ${rows.length}명 읽음${pr.warn.length ? ` · <span class="err">확인할 것 ${pr.warn.length}건</span>` : ''}</p>
+        <table class="mini"><thead><tr><th>매장</th><th>인원</th></tr></thead><tbody>${stores.map(id => `<tr><td>${esc(storeName(id))}</td><td>${pr.stores[id].rows.length}</td></tr>`).join('')}</tbody></table>
+        <h3>인원현황에 반영될 것</h3><p>새로 들어옴 <b>${pv.add}</b> · 바뀜 <b>${pv.change}</b> · 그대로 <b>${pv.same}</b> · 엑셀에 없음 <b>${pv.gone}</b> <small>(엑셀에 없는 사람은 지우지 않고 표시만)</small></p>
+        ${pv.addList.length ? `<details><summary>새로 들어옴 ${pv.add}명</summary><p>${pv.addList.map(a => esc(storeName(a.storeId) + ' ' + a.name)).join(', ')}</p></details>` : ''}
+        ${pv.changeList.length ? `<details><summary>바뀜 ${pv.change}명</summary><p>${pv.changeList.map(c => esc(storeName(c.storeId) + ' ' + c.name + ': ' + c.diff.map(d => d[0] + ' ' + (d[1] || '-') + '→' + (d[2] || '-')).join(', '))).join('<br>')}</p></details>` : ''}
+        ${pv.goneList.length ? `<details><summary>엑셀에 없음 ${pv.gone}명</summary><p>${pv.goneList.map(g => esc(storeName(g.storeId) + ' ' + g.name)).join(', ')}</p></details>` : ''}
+        ${pr.warn.length ? `<details open><summary>확인할 것</summary><p>${pr.warn.map(esc).join('<br>')}</p></details>` : ''}
+        <label class="fl">올리는 사람<input id="upBy" value="${esc(byName())}" maxlength="20" required></label>
+        <button class="btn pri" data-act="upGo">이대로 올리기</button></div>`;
+    } catch (e) { out.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  }
+  async function doUpload(btn) {
+    if (!UP) return; const by = needBy(document.getElementById('upBy')); if (!by) return;
+    btn.disabled = true; btn.textContent = '올리는 중…';
+    try {
+      const { pr, rows, file, buf } = UP, pay = {}, keys = {}, at = new Date().toLocaleString('sv-SE');
+      for (const id of pr.order) {
+        const st = pr.stores[id]; if (!st.rows.length) continue;
+        let raw = SAL.keys[id]; if (!raw) { raw = Lock.newRaw(); keys[id] = { store: '', hq: await Lock.wrap(SAL.wk, raw) }; }
+        pay[id] = await Lock.encJSON(raw, { storeId: id, label: st.label, cols: st.cols, rows: st.rows.map((r, i) => Object.assign({ rid: 'x' + i }, r)), dataDate: pr.dataDate, title: pr.title, file: file.name, at });
+        SAL.keys[id] = raw;
+      }
+      let origRaw = SAL.origRaw, origWrap = null; if (!origRaw) { origRaw = Lock.newRaw(); origWrap = await Lock.wrap(SAL.wk, origRaw); }
+      const orig = { name: file.name, enc: await Lock.encBytes(origRaw, new Uint8Array(buf)), wrap: origWrap };
+      const r = await salApi('upload', { pay, keys, orig });
+      SAL.origRaw = origRaw; if (r.peppers) SAL.peppers = r.peppers;
+      await api('importPeople', { rows, apply: true, by });
+      for (const id in pay) SAL.data[id] = await Lock.decJSON(SAL.keys[id], pay[id]);
+      SAL.at = r.at; SAL.payAt = {}; for (const id in pay) SAL.payAt[id] = r.at; UP = null; S.people = null;
+      toast(`급여 ${r.stores}곳을 올리고 인원현황에 반영했습니다.`, true); renderPayHq();
+    } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = '이대로 올리기'; }
+  }
+  async function downloadOrig() {
+    try {
+      const o = await salApi('orig'); if (!o.orig) return toast('올린 원본이 없습니다.');
+      const bytes = await Lock.decBytes(SAL.origRaw, o.orig.enc), url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      const a = document.createElement('a'); a.href = url; a.download = o.orig.name || '급여현황.xlsx'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1000);
+    } catch (e) { toast(e.message, true); }
+  }
+
+  // ---------- 누름 ----------
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const a = b.dataset.act;
+    if (a === 'logout') { if (confirm('로그아웃할까요? 월말 실사·점검 앱도 함께 로그아웃됩니다.')) logout(); }
+    else if (a === 'tab') { S.showLeft = b.dataset.v === '1'; renderPeople(); }
+    else if (a === 'ok' || a === 'no') {
+      const by = byName() || prompt('확인하는 사람 이름'); if (!by) return; LS.set('group.by', by);
+      if (a === 'no' && !confirm('이 등록을 반려할까요?')) return;
+      b.disabled = true; try { await api('confirm', { rid: b.dataset.id, ok: a === 'ok', by }); toast(a === 'ok' ? '확인했습니다.' : '반려했습니다.'); await loadPeople(true); renderPeople(); } catch (err) { toast(err.message, true); b.disabled = false; }
+    }
+    else if (a === 'photo') { const box = document.getElementById('photoBox'); box.innerHTML = '<div class="loading">사진 받는 중…</div>'; try { const o = await api('photo', { pid: route().a }); box.innerHTML = o.photo ? `<img class="cert-img" src="${esc(o.photo)}" alt="보건증 사진">` : '<p class="empty">사진 없음</p>'; } catch (err) { box.innerHTML = `<p class="err">${esc(err.message)}</p>`; } }
+    else if (a === 'salClose') { closeSal(); location.hash = '#/'; }
+    else if (a === 'print') { const id = S.ses.storeId; printPay([id], storeName(id) + ' 급여 현황'); }
+    else if (a === 'printOne') { const id = LS.get('group.payStore'); printPay([id], storeName(id) + ' 급여 현황'); }
+    else if (a === 'printAll') { const ord = S.stores.map(s => s.id); printPay(Object.keys(SAL.data).sort((x, y) => ord.indexOf(x) - ord.indexOf(y)), '이정그룹 급여 조직도'); }
+    else if (a === 'upload' || a === 'pwMgr' || a === 'salLog') { touchSal(); hqPanel(a); }
+    else if (a === 'setPw') pwForm(b.dataset.id);
+    else if (a === 'upGo') doUpload(b);
+    else if (a === 'printPeople') printPeople();
+    else if (a === 'payEdit') { touchSal(); payEditForm(b.dataset.sid, b.dataset.rid); }
+    else if (a === 'payEditClose') { document.getElementById('payEditBox').innerHTML = ''; }
+    else if (a === 'orig') downloadOrig();
+    else if (a === 'unlockReset') { try { await salApi('unlockReset', { target: b.dataset.id }); toast('잠금을 풀었습니다.'); hqPanel('salLog'); } catch (err) { toast(err.message, true); } }
+  });
+  // 급여 화면을 떠나면 바로 닫음(뒤에 남기지 않음)
+  window.addEventListener('hashchange', () => { if (SAL.open && route().p !== 'pay') closeSal(); });
+
+  S.ses = loadSes();
+  { const st = LS.get('group.stores'); if (Array.isArray(st) && st.length) S.stores = st; }
+  render();
+})();

@@ -33,6 +33,7 @@ svg { width: 20px; height: 20px; display: block; }
 .h2 small { font-weight: 400; color: var(--mute); font-size: 13px; }
 .empty, .loading { color: var(--mute); font-size: 14px; margin: 14px 2px; }
 .err { color: var(--bad); font-size: 14px; margin: 6px 0; }
+.relog { background: var(--warn-soft); color: var(--warn-ink); border-radius: 10px; padding: 10px 12px; font-size: 14px; line-height: 1.45; margin: 6px 0 2px; }
 .hint { color: var(--mute); font-size: 13px; margin: 10px 2px 0; }
 .mute { color: var(--mute); font-weight: 400; }
 

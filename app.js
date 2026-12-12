@@ -68,13 +68,28 @@
     const hb = d.querySelector('header.bar'), q = s => { const x = hb && hb.querySelector(s); return x ? x.textContent.trim() : ''; };
     e.t.textContent = q('.bar-t b') || EMB_DEF[k].t; e.s.textContent = q('.bar-t small'); e.r.textContent = q('.bar-save');
   }
+  // 안쪽 앱이 자기 로그인 화면(main.login)을 띄우려 하면(연결 로그인이 없거나 끝났거나 비밀번호 표식이 바뀐 경우)
+  // 그 화면 대신 그룹 앱 로그인을 한 번 다시 묻는다 → 다시 로그인하면 실사·점검도 함께 다시 연결되고 보던 화면으로 돌아간다.
+  // 다시 로그인했는데도 또 그러면(그 앱 비밀번호가 다른 경우 등) 되풀이하지 않고 안쪽 로그인 화면을 그대로 보여 준다.
+  const RELOG = {};
+  function embSesOk(k) {
+    const key = k + '.session', v = LS.get(key) || (function () { try { return JSON.parse(sessionStorage.getItem(key) || 'null'); } catch (e) { return null; } })();
+    return !!(v && v.token && v.exp > Date.now());
+  }
+  function embNeedLogin(k) {
+    if (RELOG[k]) return false;
+    RELOG[k] = true; S.after = '#/go/' + k;
+    S.relogMsg = '실사·점검 연결이 끊겨 있습니다. 그룹 앱 비밀번호로 한 번만 다시 로그인해 주세요.';
+    logout(); return true;
+  }
+  function embCheck(k) { const e = EMB[k], d = e && embDoc(e); if (d && d.querySelector('main.login') && !e.wrap.hidden) embNeedLogin(k); }
   function embHook(k) {
     const e = EMB[k], d = embDoc(e); if (!d || !d.documentElement) return;
     if (!d.getElementById('grpEmbed')) { const st = d.createElement('style'); st.id = 'grpEmbed'; st.textContent = EMB_CSS; (d.head || d.documentElement).appendChild(st); }
     if (e.mo) e.mo.disconnect();
-    let tick = 0; e.mo = new MutationObserver(() => { if (!tick) tick = requestAnimationFrame(() => { tick = 0; embSync(k); }); });
+    let tick = 0; e.mo = new MutationObserver(() => { if (!tick) tick = requestAnimationFrame(() => { tick = 0; embSync(k); embCheck(k); }); });
     e.mo.observe(d.documentElement, { childList: true, subtree: true, characterData: true });
-    embSync(k);
+    embSync(k); embCheck(k);
   }
   function embBack(k) {
     const e = EMB[k], d = e && embDoc(e), b = d && d.querySelector('header.bar .bar-back');
@@ -84,6 +99,7 @@
   function embHideAll() { Object.keys(EMB).forEach(k => { EMB[k].wrap.hidden = true; }); $app.hidden = false; }
   function embClear() { Object.keys(EMB).forEach(k => { const e = EMB[k]; if (e.mo) e.mo.disconnect(); e.wrap.remove(); delete EMB[k]; }); $app.hidden = false; }
   function renderEmbed(k) {
+    if (!EMB[k] && !embSesOk(k) && embNeedLogin(k)) return;
     if (!EMB[k]) {
       const w = document.createElement('div'); w.className = 'emb'; w.hidden = true;
       w.innerHTML = `<header class="bar"><button class="bar-back" type="button" aria-label="뒤로"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg></button><div class="bar-t"><b></b><small></small></div><span class="bar-save"></span></header><iframe class="emb-f" title="${esc(EMB_DEF[k].t)}"></iframe>`;
@@ -120,7 +136,7 @@
         <label class="fl">매장<select id="lgStore" required><option value="">매장을 고르세요</option>${S.stores.filter(s => s.login !== false && s.id !== 'HQ').map(s => `<option value="${esc(s.id)}"${s.id === last ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}<option value="HQ"${last === 'HQ' ? ' selected' : ''}>본사(운영지원팀)</option></select></label>
         <label class="fl">비밀번호<input id="lgPw" type="password" inputmode="numeric" autocomplete="current-password" required></label>
         <label class="chk"><input id="lgKeep" type="checkbox"${keep ? ' checked' : ''}> 이 기기에서 로그인 유지(180일)</label>
-        <p id="lgErr" class="err" role="alert"></p>
+        ${S.relogMsg ? `<p class="relog" role="status">${esc(S.relogMsg)}</p>` : ''}<p id="lgErr" class="err" role="alert"></p>
         <button id="lgBtn" class="btn pri" type="submit">들어가기</button>
       </form>
       <p class="hint">같은 비밀번호로 월말 실사·점검 앱에도 함께 들어갑니다.</p></div>`;
@@ -137,7 +153,8 @@
         saveSes({ role: o.role, storeId: o.storeId, name: o.name, token: o.token, exp: Date.now() + o.days * 864e5 - 60e3 }, keep);
         b.textContent = '실사·점검 앱 연결 중…';
         await bridgeLogin(sid, pw, keep);
-        location.hash = '#/'; render();
+        const after = S.after || '#/'; S.after = null; S.relogMsg = null;
+        location.hash = after; render();
       } catch (err) { er.textContent = err.message; b.disabled = false; b.textContent = '들어가기'; }
     };
   }

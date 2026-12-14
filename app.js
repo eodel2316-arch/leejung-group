@@ -450,7 +450,7 @@
   // 운영팀용 합계(매장마다 월 급여 합계·인원·기준 달·전월): 본사 화면이 만들어 운영팀 열쇠로 잠가 둠. 이름·개인 급여는 넣지 않음
   function opsSummary(data) {
     const ord = S.stores.map(x => x.id);
-    return { stores: Object.keys(data).filter(id => id !== 'ops').sort((a, b) => ord.indexOf(a) - ord.indexOf(b)).map(id => { const c = paySum(data[id]); return { id, total: c.total, count: c.count, ym: c.ym, prev: data[id].prev || null }; }) };
+    return { stores: Object.keys(data).filter(id => id !== 'ops').sort((a, b) => ord.indexOf(a) - ord.indexOf(b)).map(id => { const c = paySum(data[id]); return { id, total: c.total, count: c.count, ym: c.ym, minUp27: c.minUp27, up27n: c.up27n, under26: c.under26, prev: data[id].prev || null }; }) };
   }
   async function opsEnc(sum) { let raw = SAL.keys.ops, newKey = null; if (!raw) { raw = Lock.newRaw(); newKey = { hq: await Lock.wrap(SAL.wk, raw) }; } return { raw, newKey, enc: await Lock.encJSON(raw, Object.assign({ at: new Date().toLocaleString('sv-SE') }, sum)) }; }
   // 본사가 급여를 열거나 고칠 때 합계가 달라졌으면 다시 잠가 올림(실패해도 급여 화면은 그대로 열림)
@@ -469,28 +469,46 @@
   const ymOf = d => { const f = String((d && d.file) || '').match(/(20\d\d)(\d\d)\d\d/); if (f) return f[1] + '-' + f[2]; const m = String((d && d.dataDate) || '').match(/(\d{2,4})[.\-\/년\s]+(\d{1,2})/); return m ? (m[1].length === 2 ? '20' + m[1] : m[1]) + '-' + ('0' + m[2]).slice(-2) : ''; };
   const ymLabel = ym => ym ? `${ym.slice(2, 4)}년 ${+ym.slice(5, 7)}월` : '';
   const prevYm = ym => { if (!ym) return ''; const y = +ym.slice(0, 4), m = +ym.slice(5, 7); return m === 1 ? (y - 1) + '-12' : y + '-' + ('0' + (m - 1)).slice(-2); };
-  const paySum = d => { const rows = (d && d.rows) || []; return { ym: ymOf(d), date: (d && d.dataDate) || '', total: rows.reduce((t, r) => t + (typeof r.m === 'number' ? r.m : 0), 0), count: rows.length }; };
+  // 4대보험 요율(근로자+회사 합계, %) — 12-14 과장님: 국민연금 9.75→10%(27년 확정)·건강 7.19% 유지·고용 1.8→2%(27년 예상)·산재 1% 유지
+  // 회사 부담 = 국민연금·건강·고용 절반 + 산재 전부(26년 10.37%, 27년 10.595%). 장기요양·상하한액은 넣지 않음
+  const INS = { 2026: { np: 9.75, hi: 7.19, ei: 1.8, ia: 1 }, 2027: { np: 10, hi: 7.19, ei: 2, ia: 1 } };
+  const coRate = y => { const i = INS[y] || INS[y < 2026 ? 2026 : 2027]; return i.np / 2 + i.hi / 2 + i.ei / 2 + i.ia; };
+  // 최저임금(시급) × 주 40시간 월 209시간 = 최저 월급. 종일 근무자만 견줌(반일·오전·오후는 근무 시간을 몰라 그대로)
+  const MINW = { 2026: 10320, 2027: 10700 }, minMonth = y => MINW[y] * 209;
+  const paySum = d => {
+    const rows = (d && d.rows) || [], full = rows.filter(r => r.shift === '종일' && typeof r.m === 'number');
+    return { ym: ymOf(d), date: (d && d.dataDate) || '', total: rows.reduce((t, r) => t + (typeof r.m === 'number' ? r.m : 0), 0), count: rows.length,
+      minUp27: full.reduce((t, r) => t + Math.max(0, minMonth(2027) - r.m), 0), up27n: full.filter(r => r.m < minMonth(2027)).length, under26: full.filter(r => r.m < minMonth(2026)).length };
+  };
   const sgn = (n, f) => (n > 0 ? '+' : n < 0 ? '−' : '') + f(Math.abs(n));
   function payCmp(d) { return cmpOf(d.storeId, paySum(d), d.prev); }
   function cmpOf(id, cur, prev) {
-    const pv = prev && prev.total != null ? prev : null, pl = SAL.plan && SAL.plan.stores && SAL.plan.stores[id], mon = +cur.ym.slice(5, 7) || 0, plan = pl && mon ? pl.y2027[mon - 1] : null;
-    return { cur, pv, diff: pv ? cur.total - pv.total : null, dpct: pv && pv.total ? (cur.total - pv.total) / pv.total * 100 : null, dcnt: pv ? cur.count - pv.count : null, mon, plan, ppct: plan ? cur.total / 1000 / plan * 100 : null };
+    const pv = prev && prev.total != null ? prev : null, pl = SAL.plan && SAL.plan.stores && SAL.plan.stores[id], mon = +cur.ym.slice(5, 7) || 0, yr = +cur.ym.slice(0, 4) || 0;
+    // 계획 달 = 급여 기준 달: 26년은 「2026년 손익계획」, 27년부터는 「2027년 사업계획」 인건비 줄
+    const plan = pl && mon ? ((yr <= 2026 ? pl.y2026 : pl.y2027) || [])[mon - 1] || null : null, rate = coRate(yr || 2026), burden = Math.round(cur.total * rate / 100);
+    const fc27 = Math.round((cur.total + (cur.minUp27 || 0)) * (1 + coRate(2027) / 100));
+    return { cur, pv, yr, rate, burden, all: cur.total + burden, fc27, diff: pv ? cur.total - pv.total : null, dpct: pv && pv.total ? (cur.total - pv.total) / pv.total * 100 : null, dcnt: pv ? cur.count - pv.count : null, mon, plan, ppct: plan ? cur.total / 1000 / plan * 100 : null };
   }
   function cmpLine(d) {
     const c = payCmp(d);
     const a = c.pv ? `${c.pv.ym && c.pv.ym !== prevYm(c.cur.ym) ? '비교 달' : '전월'}(${esc(ymLabel(c.pv.ym) || c.pv.date)}) ${won(c.pv.total)}원 · ${c.pv.count}명 → <b>${sgn(c.diff, won)}원</b>${c.dpct != null ? ` (${sgn(c.dpct, x => x.toFixed(1))}%)` : ''} · 인원 ${sgn(c.dcnt, String)}명` : '전월 자료 없음' + (isHq() ? ' <small>(지난달 급여 엑셀을 「전월 비교용」으로 넣으면 보입니다)</small>' : '');
-    const b = c.plan ? `27년 ${c.mon}월 계획 인건비 ${won(c.plan)}천원 대비 <b class="${c.ppct > 100 ? 'err' : ''}">${c.ppct.toFixed(1)}%</b>` : (SAL.plan ? '사업계획 인건비 없음' : '사업계획을 불러오지 못했습니다');
-    return a + '<br>' + b;
+    const b = c.plan ? `${String(c.yr).slice(2)}년 ${c.mon}월 계획 인건비 ${won(c.plan)}천원 대비 <b class="${c.ppct > 100 ? 'err' : ''}">${c.ppct.toFixed(1)}%</b>` : (SAL.plan ? '사업계획 인건비 없음' : '사업계획을 불러오지 못했습니다');
+    const k = `회사 부담금(4대보험 ${c.rate.toFixed(3).replace(/0+$/, '')}%) ${won(c.burden)}원 → 총 인건비 <b>${won(c.all)}원</b> · 27년 예상 ${won(c.fc27)}원 <small>(최저임금 ${won(MINW[2027])}원·27년 요율${c.cur.up27n ? `, 종일 ${c.cur.up27n}명 최저 월급까지 올림` : ''})</small>`;
+    const w = c.cur.under26 ? `<br><span class="err">26년 최저 월급(${won(minMonth(2026))}원) 미만 종일 근무자 ${c.cur.under26}명 — 확인 필요</span>` : '';
+    return a + '<br>' + b + '<br>' + k + w;
   }
   function payCmpTable(ids, list) {
     const L = list || ids.map(id => ({ id, c: payCmp(SAL.data[id]) })), T = k => L.reduce((t, x) => t + (x.c[k] || 0), 0);
-    const tc = L.reduce((t, x) => t + x.c.cur.total, 0), tp = L.every(x => x.c.pv) ? L.reduce((t, x) => t + x.c.pv.total, 0) : null, tpl = L.every(x => x.c.plan) ? T('plan') : null;
+    const tc = L.reduce((t, x) => t + x.c.cur.total, 0), tb = T('burden'), tf = T('fc27'), yrs = [...new Set(L.map(x => x.c.yr).filter(Boolean))], tp = L.every(x => x.c.pv) ? L.reduce((t, x) => t + x.c.pv.total, 0) : null, tpl = L.every(x => x.c.plan) ? T('plan') : null;
     const mons = [...new Set(L.map(x => x.c.mon).filter(Boolean))], pms = [...new Set(L.filter(x => x.c.pv).map(x => x.c.pv.ym))];
-    return `<section class="sheet"><h2 class="h2 top">매장별 급여 비교 <small>월 급여 합계 · 전월 대비 · 27년 사업계획 인건비 대비</small></h2>
-      <div class="tw"><table class="mini cmp"><thead><tr><th>매장</th><th>인건비<small>(월급 합계)</small></th><th>인원</th><th>전월${pms.length === 1 && pms[0] ? `<small>(${esc(ymLabel(pms[0]))})</small>` : ''}</th><th>증감</th><th>증감률</th><th>27년 ${mons.length === 1 ? mons[0] + '월 ' : ''}계획(천원)</th><th>계획 대비</th></tr></thead><tbody>
-      ${L.map(({ id, c }) => `<tr><td>${esc(storeName(id))}</td><td class="n">${won(c.cur.total)}</td><td class="n">${c.cur.count}${c.pv ? ` <small>(${sgn(c.dcnt, String)})</small>` : ''}</td><td class="n">${c.pv ? won(c.pv.total) : '-'}</td><td class="n">${c.pv ? sgn(c.diff, won) : '-'}</td><td class="n">${c.dpct != null ? sgn(c.dpct, x => x.toFixed(1)) + '%' : '-'}</td><td class="n">${c.plan ? won(c.plan) : '-'}</td><td class="n${c.ppct > 100 ? ' err' : ''}">${c.ppct != null ? c.ppct.toFixed(1) + '%' : '-'}</td></tr>`).join('')}
-      </tbody><tfoot><tr><th>합계</th><td class="n">${won(tc)}</td><td class="n">${L.reduce((t, x) => t + x.c.cur.count, 0)}</td><td class="n">${tp != null ? won(tp) : '-'}</td><td class="n">${tp != null ? sgn(tc - tp, won) : '-'}</td><td class="n">${tp ? sgn((tc - tp) / tp * 100, x => x.toFixed(1)) + '%' : '-'}</td><td class="n">${tpl ? won(tpl) : '-'}</td><td class="n">${tpl ? (tc / 1000 / tpl * 100).toFixed(1) + '%' : '-'}</td></tr></tfoot></table></div>
-      <p class="hint">계획은 「2027년 사업계획」 매장별 파일의 <b>인건비</b> 줄(퇴직급여·복리후생 빼고, 천원)에서 급여 기준 달과 같은 달 값입니다.${SAL.plan && SAL.plan.at ? ' 계획 읽은 때 ' + esc(SAL.plan.at) + '.' : ''} 월 급여 합계는 지금 화면의 월급(수정·입사 반영) 합계입니다.</p></section>`;
+    const yl = yrs.length === 1 ? String(yrs[0]).slice(2) + '년 ' : '';
+    return `<section class="sheet"><h2 class="h2 top">매장별 인건비 비교 <small>급여 · 회사 부담금 · 전월 대비 · 계획 대비 · 27년 예상</small></h2>
+      <div class="tw"><table class="mini cmp"><thead><tr><th>매장</th><th>급여 합계</th><th>회사 부담금</th><th>총 인건비</th><th>인원</th><th>전월${pms.length === 1 && pms[0] ? `<small>(${esc(ymLabel(pms[0]))})</small>` : ''}</th><th>증감</th><th>증감률</th><th>${yl}${mons.length === 1 ? mons[0] + '월 ' : ''}계획(천원)</th><th>계획 대비<small>(급여)</small></th><th>27년 예상<small>(총 인건비)</small></th></tr></thead><tbody>
+      ${L.map(({ id, c }) => `<tr><td>${esc(storeName(id))}${c.cur.under26 ? ` <small class="err" title="26년 최저 월급 미만 종일 근무자">⚠${c.cur.under26}</small>` : ''}</td><td class="n">${won(c.cur.total)}</td><td class="n">${won(c.burden)}</td><td class="n">${won(c.all)}</td><td class="n">${c.cur.count}${c.pv ? ` <small>(${sgn(c.dcnt, String)})</small>` : ''}</td><td class="n">${c.pv ? won(c.pv.total) : '-'}</td><td class="n">${c.pv ? sgn(c.diff, won) : '-'}</td><td class="n">${c.dpct != null ? sgn(c.dpct, x => x.toFixed(1)) + '%' : '-'}</td><td class="n">${c.plan ? won(c.plan) : '-'}</td><td class="n${c.ppct > 100 ? ' err' : ''}">${c.ppct != null ? c.ppct.toFixed(1) + '%' : '-'}</td><td class="n">${won(c.fc27)}</td></tr>`).join('')}
+      </tbody><tfoot><tr><th>합계</th><td class="n">${won(tc)}</td><td class="n">${won(tb)}</td><td class="n">${won(tc + tb)}</td><td class="n">${L.reduce((t, x) => t + x.c.cur.count, 0)}</td><td class="n">${tp != null ? won(tp) : '-'}</td><td class="n">${tp != null ? sgn(tc - tp, won) : '-'}</td><td class="n">${tp ? sgn((tc - tp) / tp * 100, x => x.toFixed(1)) + '%' : '-'}</td><td class="n">${tpl ? won(tpl) : '-'}</td><td class="n">${tpl ? (tc / 1000 / tpl * 100).toFixed(1) + '%' : '-'}</td><td class="n">${won(tf)}</td></tr></tfoot></table></div>
+      <p class="hint">계획은 급여 기준 달과 같은 달의 <b>인건비</b> 줄(천원, 4대보험·퇴직급여는 계획에서 따로라 급여 합계와 견줌)입니다 — 26년은 「2026년 손익계획」, 27년부터는 「2027년 사업계획」.<br>
+      회사 부담금 = 급여 합계 × (국민연금·건강·고용 절반 + 산재): 26년 국민연금 9.75%·건강 7.19%·고용 1.8%·산재 1% → ${coRate(2026).toFixed(2)}%, 27년 국민연금 10%·건강 7.19%·고용 2%(예상)·산재 1% → ${coRate(2027).toFixed(3)}%. 장기요양보험·보험료 상하한은 넣지 않았습니다.<br>
+      27년 예상 = 종일 근무자 중 27년 최저 월급(시급 ${won(MINW[2027])}원 × 209시간 = ${won(minMonth(2027))}원)보다 적은 사람을 그만큼 올린 급여 + 27년 요율 회사 부담금. 반일·오전·오후는 근무 시간을 몰라 그대로 둡니다. ⚠ = 26년 최저 월급(${won(minMonth(2026))}원) 미만 종일 근무자 수.${SAL.plan && SAL.plan.at ? ' 계획 읽은 때 ' + esc(SAL.plan.at) + '.' : ''} 월 급여 합계는 지금 화면의 월급(수정·입사 반영) 합계입니다.</p></section>`;
   }
 
   // 엑셀과 같은 칸: No · 성명 · 입사일 · 근무조 · 주 · 월 · 연봉, 직무별 줄
@@ -598,7 +616,7 @@
   }
 
   function renderPayOps() {
-    const o = SAL.ops, L = o ? o.stores.map(x => ({ id: x.id, c: cmpOf(x.id, { total: x.total, count: x.count, ym: x.ym }, x.prev) })) : [];
+    const o = SAL.ops, L = o ? o.stores.map(x => ({ id: x.id, c: cmpOf(x.id, { total: x.total, count: x.count, ym: x.ym, minUp27: x.minUp27 || 0, up27n: x.up27n || 0, under26: x.under26 || 0 }, x.prev) })) : [];
     $app.innerHTML = bar('급여 합계', '운영팀 · 전 매장', '#/') + `<main class="page wide">
       <div class="sum"><span>${o ? '본사가 정리한 때 ' + esc(o.at || '') : ''}</span><span class="sp"></span><button class="btn sm" data-act="salClose">닫기</button></div>
       ${L.length ? payCmpTable(null, L) + '<p class="hint">매장별 합계만 보입니다(이름·개인 급여 없음). 본사가 급여를 열거나 고칠 때 새로 정리됩니다.</p>' : '<p class="empty">본사가 아직 급여 합계를 정리하지 않았습니다.</p>'}</main>`;

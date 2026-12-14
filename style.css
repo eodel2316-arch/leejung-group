@@ -239,3 +239,49 @@ table.mini.cmp td.n, table.mini.cmp tfoot td { text-align: right; font-variant-n
 table.mini.cmp tfoot th, table.mini.cmp tfoot td { font-weight: 700; border-top: 1px solid var(--hair); }
 table.mini.cmp td.err, table.pay tr.cmp b.err { color: #B42318; }
 table.pay tr.cmp td { text-align: left; line-height: 1.6; font-size: 12.5px; white-space: normal; word-break: keep-all; }
+
+/* 매장별 인건비 비교(12-14 가독성): 천원 단위·칸 묶음·줄무늬·증감 색·계획 대비 막대, 휴대폰은 카드 */
+table.mini.cmp { min-width: 880px; font-size: 14px; margin: 4px 0 0; }
+table.mini.cmp th, table.mini.cmp td { padding: 10px 10px; }
+table.mini.cmp thead th { background: var(--tint); color: var(--mute-2); font-size: 12.5px; font-weight: 600; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+table.mini.cmp thead th small { display: block; font-weight: 400; color: var(--mute); font-size: 11.5px; }
+table.mini.cmp thead tr.grp th { background: var(--sheet); color: var(--forest); font-size: 13px; font-weight: 700; text-align: center; border-bottom: 2px solid var(--gold); }
+table.mini.cmp thead tr.grp th small { display: inline; margin-left: 4px; }
+table.mini.cmp thead tr.grp th:first-child { text-align: left; vertical-align: bottom; background: var(--tint); border-bottom: 1px solid var(--line); }
+table.mini.cmp .gs { border-left: 1px solid var(--line); }
+table.mini.cmp tbody td { background: var(--sheet); }
+table.mini.cmp tbody tr:nth-child(even) td { background: #F8FAF8; }
+table.mini.cmp tbody tr:hover td { background: var(--forest-soft); }
+table.mini.cmp tbody td:first-child, table.mini.cmp tfoot th { position: sticky; left: 0; z-index: 1; white-space: nowrap; font-weight: 600; color: var(--ink); }
+table.mini.cmp td.all { font-weight: 700; color: var(--forest); }
+table.mini.cmp td.up { color: #B42318; }
+table.mini.cmp td.down { color: var(--ok); }
+table.mini.cmp td.pct { white-space: nowrap; }
+table.mini.cmp tfoot th, table.mini.cmp tfoot td { background: var(--forest); color: #fff; border-top: 0; padding-top: 12px; padding-bottom: 12px; }
+table.mini.cmp tfoot td.all { color: var(--gold); }
+.pbar { display: inline-block; width: 44px; height: 6px; border-radius: 3px; background: var(--hair); margin-right: 8px; vertical-align: middle; overflow: hidden; }
+.pbar i, .cc-bar i { display: block; height: 100%; border-radius: 3px; background: var(--ok); }
+.pbar.near i, .cc-bar.near i { background: var(--near); }
+.pbar.over i, .cc-bar.over i { background: #B42318; }
+.wb { display: inline-block; margin-left: 4px; padding: 1px 7px; border-radius: 999px; background: var(--bad-soft); color: var(--bad); font-size: 11.5px; font-weight: 700; vertical-align: 1px; }
+.cmpc { display: none; margin-top: 4px; border-top: 2px solid var(--gold); }
+.cl { display: grid; grid-template-columns: minmax(0, 1fr) 76px 56px 62px; align-items: center; gap: 6px; padding: 11px 4px; border-bottom: 1px solid var(--hair); font-size: 14px; font-variant-numeric: tabular-nums; }
+.cl > span:not(.cl-nm) { text-align: right; white-space: nowrap; }
+.cl-nm { display: flex; align-items: center; min-width: 0; font-weight: 600; }
+.cl-nm i { font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cl-nm .wb { flex: none; }
+.cl-v { font-weight: 700; color: var(--forest); }
+.cl-d.up { color: #B42318; } .cl-d.down { color: var(--ok); }
+.cl-p { font-weight: 700; color: var(--ok); } .cl-p.near { color: var(--near-ink); } .cl-p.over { color: #B42318; }
+.cl.hd { padding: 7px 4px; background: var(--tint); font-size: 12px; color: var(--mute-2); }
+.cl.hd span { font-weight: 600; color: var(--mute-2); }
+.cl:nth-child(odd):not(.hd):not(.tot) { background: #F8FAF8; }
+.cl.tot { background: var(--forest); color: #fff; border-bottom: 0; }
+.cl.tot .cl-v { color: var(--gold); } .cl.tot .cl-d.up, .cl.tot .cl-p.over { color: #FFB4A8; } .cl.tot .cl-d.down { color: #A8E6BF; } .cl.tot .cl-p { color: #fff; }
+.cmpc .wb { margin-left: 3px; padding: 0 5px; font-size: 10.5px; }
+@media (max-width: 759px) { .cmp-wrap .tw { display: none; } .cmpc { display: block; } }
+@media print { .cmpc { display: none !important; } .cmp-wrap .tw { display: block !important; } }
+.cmp-how { margin-top: 12px; line-height: 1.6; }
+.cmp-how summary { cursor: pointer; color: var(--forest-3); font-weight: 600; list-style: none; }
+.cmp-how summary::before { content: '▸ '; } .cmp-how[open] summary::before { content: '▾ '; }
+@media print { .cmp-how { display: block; } }

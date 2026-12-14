@@ -241,7 +241,7 @@ table.mini.cmp td.err, table.pay tr.cmp b.err { color: #B42318; }
 table.pay tr.cmp td { text-align: left; line-height: 1.6; font-size: 12.5px; white-space: normal; word-break: keep-all; }
 
 /* 매장별 인건비 비교(12-14 가독성): 천원 단위·칸 묶음·줄무늬·증감 색·계획 대비 막대, 휴대폰은 카드 */
-table.mini.cmp { min-width: 880px; font-size: 14px; margin: 4px 0 0; }
+table.mini.cmp { min-width: 1000px; font-size: 14px; margin: 4px 0 0; }
 table.mini.cmp th, table.mini.cmp td { padding: 10px 10px; }
 table.mini.cmp thead th { background: var(--tint); color: var(--mute-2); font-size: 12.5px; font-weight: 600; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
 table.mini.cmp thead th { padding: 8px 10px; }
@@ -271,6 +271,12 @@ table.mini.cmp tfoot td.all { color: var(--gold); }
 .cl-nm { display: flex; align-items: center; min-width: 0; font-weight: 600; }
 .cl-nm i { font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cl-nm .wb { flex: none; }
+.cl-nm { display: block; }
+.cl-n1 { display: flex; align-items: center; min-width: 0; }
+.cl-pt { display: block; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -.2px; font-size: 11px; font-weight: 400; color: var(--mute); }
+.cl.tot .cl-pt { color: rgba(255,255,255,.75); white-space: normal; }
+table.mini.cmp td small.rt { margin-left: 3px; font-size: 11.5px; color: var(--mute); }
+table.mini.cmp tfoot td small.rt { color: rgba(255,255,255,.75); }
 .cl-v { font-weight: 700; color: var(--forest); }
 .cl-d.up { color: #B42318; } .cl-d.down { color: var(--ok); }
 .cl-p { font-weight: 700; color: var(--ok); } .cl-p.near { color: var(--near-ink); } .cl-p.over { color: #B42318; }

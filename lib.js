@@ -12,7 +12,9 @@
     finally { clearTimeout(t); }
     let j; try { j = await res.json(); } catch (e) { throw Object.assign(new Error('저장소가 잠시 응답하지 않습니다. 잠시 뒤 다시 해 주세요.'), { code: 'NET' }); }
     if (!j.ok) throw Object.assign(new Error(j.error || '오류가 났습니다.'), { code: j.code || '' });
-    return j.data;
+    // 그룹 앱 저장소는 {ok, data}, 실사·점검 저장소는 {ok, role, token…}처럼 납작하게 답함(12-14 이것 때문에 연결이 저장 안 됐음) → 둘 다 받음
+    if ('data' in j) return j.data;
+    const o = Object.assign({}, j); delete o.ok; return o;
   }
 
   // ---------- 급여 잠금 ----------

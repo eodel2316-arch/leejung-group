@@ -44,10 +44,12 @@
     if (!CFG.BRIDGE_LOGIN || storeId === 'ops') return;
     const st = S.stores.find(x => x.id === storeId) || {}, put = (k, v) => { if (remember === false) sessionStorage.setItem(k, JSON.stringify(v)); else LS.set(k, v); };
     const sid = storeId === 'HQ' ? 'HQ' : st.silsa || storeId, iid = storeId === 'HQ' ? 'HQ' : st.inspect || storeId;
-    const jobs = [];
-    if (CFG.SILSA_API) jobs.push(G.call(CFG.SILSA_API, { action: 'login', storeId: sid, pw, remember }, 30000).then(o => put('silsa.session', { role: o.role, storeId: o.storeId, name: o.name, stores: o.stores, token: o.token, exp: Date.now() + o.days * 864e5 })).catch(() => {}));
-    if (CFG.INSPECT_API) jobs.push(G.call(CFG.INSPECT_API, { action: 'login', storeId: iid, pw, remember }, 30000).then(o => put('inspect.session', { role: o.role, storeId: o.storeId, token: o.token, exp: Date.now() + (o.days || 1) * 864e5 - 60e3 })).catch(() => {}));
+    const jobs = [], why = {};
+    const bad = k => e => { why[k] = (e && e.message) || '연결 실패'; };
+    if (CFG.SILSA_API) jobs.push(G.call(CFG.SILSA_API, { action: 'login', storeId: sid, pw, remember }, 30000).then(o => { if (!o || !o.token) throw new Error('실사 로그인 답을 읽지 못했습니다.'); put('silsa.session', { role: o.role, storeId: o.storeId, name: o.name, stores: o.stores, token: o.token, exp: Date.now() + (o.days || 1) * 864e5 }); }).catch(bad('silsa')));
+    if (CFG.INSPECT_API) jobs.push(G.call(CFG.INSPECT_API, { action: 'login', storeId: iid, pw, remember }, 30000).then(o => { if (!o || !o.token) throw new Error('점검 로그인 답을 읽지 못했습니다.'); put('inspect.session', { role: o.role, storeId: o.storeId, token: o.token, exp: Date.now() + (o.days || 1) * 864e5 - 60e3 }); }).catch(bad('inspect')));
     await Promise.all(jobs);
+    S.bridgeWhy = why;  // 안 된 이유(화면에 짧게 보여 줌, 비밀번호는 담지 않음)
   }
 
   // ---------- 화면 틀 ----------
@@ -85,17 +87,22 @@
   // 비밀번호를 묻지 않고 다시 연결: 로그인된 그룹 앱이 저장소에서 지금 매장 비밀번호를 받아 두 앱에 다시 로그인(12-14)
   // 한 번 해 봐도 안 되면(그 앱 비밀번호만 다른 경우 등) 예전처럼 그룹 로그인을 한 번 묻는다.
   async function rebridge(k) {
-    if (REB[k]) return false;
-    REB[k] = true;
+    if (REB[k] && Date.now() - REB[k] < 60e3) return embSesOk(k);  // 1분 안에 되풀이하지 않음
+    REB[k] = Date.now();
     try { const o = await api('bridgePw'); await bridgeLogin(isHq() ? 'HQ' : S.ses.storeId, o.pw, LS.get('group.remember') !== false); }
-    catch (e) { return false; }
+    catch (e) { S.bridgeWhy = Object.assign({}, S.bridgeWhy, { [k]: e.message }); return false; }
     return embSesOk(k);
   }
+  // 연결이 안 되면 그룹 앱을 로그아웃시키지 않는다(12-14 과장님 「비밀번호 또 치게 하지 말고 한 앱으로」) → 이유와 「다시 연결」 단추만
   function embNeedLogin(k) {
-    if (RELOG[k]) return false;
-    RELOG[k] = true; S.after = '#/go/' + k;
-    S.relogMsg = '실사·점검 연결이 끊겨 있습니다. 그룹 앱 비밀번호로 한 번만 다시 로그인해 주세요.';
-    logout(); return true;
+    const e = EMB[k]; if (e) { e.wrap.hidden = true; }
+    $app.hidden = false;
+    const why = S.bridgeWhy && S.bridgeWhy[k];
+    $app.innerHTML = bar(EMB_DEF[k].t, '연결 안 됨', '#/') + `<main class="page"><section class="card"><h2 class="h2 top">${esc(EMB_DEF[k].t)}에 연결하지 못했습니다</h2>
+      <p>비밀번호를 다시 넣을 필요는 없습니다. 인터넷 연결을 확인하고 「다시 연결」을 눌러 주세요.</p>${why ? `<p class="hint">이유: ${esc(why)}</p>` : ''}
+      <p><button class="btn" type="button" id="embRetry">다시 연결</button></p></section></main>`;
+    document.getElementById('embRetry').onclick = () => { REB[k] = 0; if (EMB[k]) { if (EMB[k].mo) EMB[k].mo.disconnect(); EMB[k].wrap.remove(); delete EMB[k]; } renderEmbed(k); };
+    return true;
   }
   function embCheck(k) {
     const e = EMB[k], d = e && embDoc(e); if (!(d && d.querySelector('main.login') && !e.wrap.hidden) || e.fixing) return;
@@ -103,8 +110,8 @@
     e.fixing = true; d.documentElement.style.visibility = 'hidden';
     rebridge(k).then(ok => {
       if (!EMB[k] || EMB[k] !== e) return;
-      if (ok) { e.fixing = false; try { e.frame.contentWindow.location.reload(); } catch (x) { e.frame.src = EMB_DEF[k].url(); } }
-      else { e.fixing = false; if (!embNeedLogin(k)) { const dd = embDoc(e); if (dd) dd.documentElement.style.visibility = ''; } }
+      if (ok && !e.reloaded) { e.fixing = false; e.reloaded = true; try { e.frame.contentWindow.location.reload(); } catch (x) { e.frame.src = EMB_DEF[k].url(); } }
+      else { e.fixing = false; embNeedLogin(k); }
     });
   }
   function embHook(k) {
@@ -124,7 +131,7 @@
   function embClear() { Object.keys(EMB).forEach(k => { const e = EMB[k]; if (e.mo) e.mo.disconnect(); e.wrap.remove(); delete EMB[k]; }); $app.hidden = false; }
   function renderEmbed(k) {
     if (!EMB[k] && !embSesOk(k)) {
-      if (!REB[k]) {
+      if (!REB[k] || Date.now() - REB[k] >= 60e3) {
         embHideAll();
         $app.innerHTML = bar(EMB_DEF[k].t, '연결 중', '#/') + '<main class="page"><div class="loading">' + esc(EMB_DEF[k].t) + ' 연결 중…</div></main>';
         rebridge(k).then(() => { if (route().p === 'go' && route().a === k && S.ses) renderEmbed(k); });

@@ -285,3 +285,4 @@ table.mini.cmp tfoot td.all { color: var(--gold); }
 .cmp-how summary { cursor: pointer; color: var(--forest-3); font-weight: 600; list-style: none; }
 .cmp-how summary::before { content: '▸ '; } .cmp-how[open] summary::before { content: '▾ '; }
 @media print { .cmp-how { display: block; } }
+.note.red { border-left-color: #B42318; background: var(--bad-soft); color: var(--bad); }

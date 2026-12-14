@@ -241,6 +241,7 @@
         <label class="fl">검진일<input type="date" id="cDate" value="${esc(p.cert)}" max="${todayKST()}" required></label>
         <label class="fl">보건증 사진 <small>(필수 · 보건증 앞면 전체가 반듯하게)</small><input type="file" id="cPhoto" accept="image/*" required></label>
         <p class="hint">사진의 글자를 읽어 보건증(건강진단결과서)인지, 이름·검진일이 맞는지 확인합니다. 보건증이 아닌 사진은 저장되지 않습니다.</p>
+        <label class="chk"><input type="checkbox" id="cForeign"> 외국인 직원(보건증 이름이 영문 등으로 달라도 저장 · 검진일은 확인)</label>
         ${p.photo ? `<button type="button" class="btn sm" data-act="photo">지금 사진 보기${p.chk ? ' (' + esc(p.chk) + ')' : ''}</button><div id="photoBox"></div>` : ''}
         ${hq ? '<label class="chk"><input type="checkbox" id="cForce"> 글자 확인 없이 저장(본사가 사진을 직접 봄)</label>' : ''}
         <label class="fl">등록하는 사람<input id="cBy" value="${esc(byName())}" maxlength="20" required></label>
@@ -274,7 +275,7 @@
       e.preventDefault(); const by = needBy(document.getElementById('cBy')); if (!by) return;
       const file = document.getElementById('cPhoto').files[0]; if (!file) return toast('보건증 사진을 넣어 주세요.');
       const btn = e.target.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = '보건증 사진 확인 중…';
-      try { const photo = await shrink(file); const fc = document.getElementById('cForce'); await api('cert', { pid, cert: document.getElementById('cDate').value, photo, by, force: !!(fc && fc.checked) }); await after('보건증을 확인하고 저장했습니다.'); }
+      try { const photo = await shrink(file); const fc = document.getElementById('cForce'); await api('cert', { pid, cert: document.getElementById('cDate').value, photo, by, force: !!(fc && fc.checked), foreign: document.getElementById('cForeign').checked }); await after('보건증을 확인하고 저장했습니다.'); }
       catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = '보건증 저장'; }
     };
     const mf = document.getElementById('moveForm');
@@ -310,6 +311,7 @@
       <h3 class="sub">보건증 <small>있으면 검진일과 사진을 함께</small></h3>
       <label class="fl">검진일<input type="date" id="jCert" max="${todayKST()}"></label>
       <label class="fl">보건증 사진 <small>(보건증 앞면 전체가 반듯하게)</small><input type="file" id="jPhoto" accept="image/*"></label>
+      <label class="chk"><input type="checkbox" id="jForeign"> 외국인 직원(보건증 이름이 영문 등으로 달라도 저장 · 검진일은 확인)</label>
       ${hq ? '<label class="chk"><input type="checkbox" id="jForce"> 글자 확인 없이 저장(본사가 사진을 직접 봄)</label>' : ''}
       <h3 class="sub">급여</h3>
       <div id="jPay"><p class="loading">급여 칸 준비 중…</p></div>
@@ -337,7 +339,7 @@
         if (pay) { btn.textContent = '관리자 비밀번호 확인 중…'; await unlockSal(v('jApw')); }
         btn.textContent = file ? '보건증 사진 확인 중…' : '저장 중…';
         const photo = await shrink(file), jf = document.getElementById('jForce');
-        const o = await api('register', { kind: 'join', storeId: hq ? sid : '', name, job: v('jJob'), shift: v('jShift'), join: v('jDate'), cert: v('jCert'), photo, force: !!(jf && jf.checked), by });
+        const o = await api('register', { kind: 'join', storeId: hq ? sid : '', name, job: v('jJob'), shift: v('jShift'), join: v('jDate'), cert: v('jCert'), photo, force: !!(jf && jf.checked), foreign: document.getElementById('jForeign').checked, by });
         let msg = o.dup ? '이미 같은 사람이 등록돼 있습니다.' : hq ? '입사 등록했습니다.' : '입사 등록했습니다. 본사 확인을 기다립니다.';
         if (pay && !o.dup) {
           try {

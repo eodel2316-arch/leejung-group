@@ -812,6 +812,31 @@
   // 급여 화면을 떠나면 바로 닫음(뒤에 남기지 않음)
   window.addEventListener('hashchange', () => { if (SAL.open && route().p !== 'pay') closeSal(); });
 
+  // ---------- 새 판 알아채기(12-14: 열어 둔 화면이 예전 판으로 남아 「전월 반영 안 됨」으로 보였음) ----------
+  // 5분마다·앱으로 돌아올 때 공개 화면의 판 번호를 보고, 바뀌었으면 바로 새로 고침(급여 열람·입력·실사·점검 중이면 위에 단추만)
+  const MYVER = (/app\.js\?v=([^"&\s]+)/.exec([...document.scripts].map(s => s.src).join(' ')) || [])[1] || '';
+  let NEWVER = '';
+  async function checkVer() {
+    if (!MYVER || NEWVER) return;
+    try {
+      const t = await (await fetch(location.pathname + '?_=' + Date.now(), { cache: 'reload' })).text(), v = (/app\.js\?v=([^"&\s]+)/.exec(t) || [])[1];
+      if (v && v !== MYVER) { NEWVER = v; verBar(); }
+    } catch (e) {}
+  }
+  const verBusy = () => SAL.open || route().p === 'go' || route().p === 'join' || !!document.querySelector('input:focus, textarea:focus, select:focus, #payEditBox form');
+  function verGo() { location.replace(location.pathname + '?r=' + encodeURIComponent(NEWVER) + location.hash); }
+  function verBar() {
+    if (!NEWVER) return;
+    if (!verBusy() && document.visibilityState === 'visible' && sessionStorage.getItem('grp.verTried') !== NEWVER) { sessionStorage.setItem('grp.verTried', NEWVER); return verGo(); }
+    if (document.getElementById('verBar')) return;
+    const b = document.createElement('button'); b.id = 'verBar'; b.type = 'button'; b.textContent = '새 화면이 나왔습니다 · 눌러서 바꾸기';
+    b.style.cssText = 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:9999;background:#0B2B21;color:#fff;border:1px solid #CDA548;border-radius:999px;padding:10px 18px;font:inherit;font-size:14px;box-shadow:0 4px 14px rgba(0,0,0,.25)';
+    b.onclick = verGo; document.body.appendChild(b);
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (NEWVER) verBar(); else checkVer(); } });
+  setInterval(checkVer, 5 * 60e3); setTimeout(checkVer, 15e3);
+  window.__grpCheckVer = checkVer;  // 시험용
+
   S.ses = loadSes();
   { const st = LS.get('group.stores'); if (Array.isArray(st) && st.length) S.stores = st; }
   render();

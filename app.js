@@ -524,16 +524,18 @@
       전월 = 「04_손익실적」 법인 파일의 매장 시트에서 급여 기준 달 바로 전달 실적의 <b>인건비</b> 줄(퇴직급여·복리후생비 빼고, 천원을 원으로). 손익 자료가 없는 달만 지난달 급여 엑셀과 견줍니다. 인원 증감은 지난달 급여 엑셀이 있을 때만 보입니다.${SAL.plan && SAL.plan.at ? ' 계획 읽은 때 ' + esc(SAL.plan.at) + '.' : ''} 월 급여 합계는 지금 화면의 월급(수정·입사 반영) 합계입니다.</p></section>`;
   }
 
+  // 연봉 칸이 비었고 월이 있으면 월×12(12-14 과장님 「월×12로 채워」 — 12월 엑셀에 연봉 빈 사람 5명)
+  const yOf = r => typeof r.y === 'number' ? r.y : typeof r.m === 'number' ? r.m * 12 : r.y;
   // 엑셀과 같은 칸: No · 성명 · 입사일 · 근무조 · 주 · 월 · 연봉, 직무별 줄
   function payBlock(d, opt) {
     const ed = !!(opt && opt.edit), cols = d.cols && d.cols.length === 7 ? d.cols : ['No', '성명', '입사일', '근무조', '주', '월', '연봉'];
     const rows = d.rows || [], jobs = []; rows.forEach(r => { if (jobs.indexOf(r.job) < 0) jobs.push(r.job); });
     jobs.sort((a, b) => (JOBS.indexOf(a) < 0 ? 99 : JOBS.indexOf(a)) - (JOBS.indexOf(b) < 0 ? 99 : JOBS.indexOf(b)));
-    const sum = k => rows.reduce((t, r) => t + (typeof r[k] === 'number' ? r[k] : 0), 0);
+    const sum = k => rows.reduce((t, r) => { const v = k === 'y' ? yOf(r) : r[k]; return t + (typeof v === 'number' ? v : 0); }, 0);
     const by = s => rows.filter(r => r.shift === s).length, hall = rows.filter(r => HALL.indexOf(r.job) >= 0), kit = rows.filter(r => HALL.indexOf(r.job) < 0);
     return `<table class="pay"><caption>${esc(d.label || storeName(d.storeId))}</caption>
       <thead><tr><th>직무</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}${ed ? '<th></th>' : ''}</tr></thead><tbody>
-      ${jobs.map(j => rows.filter(r => r.job === j).map((r, i, a) => `<tr${i === 0 ? ' class="jfirst"' : ''}>${i === 0 ? `<th class="job" rowspan="${a.length}">${esc(j)}</th>` : ''}<td>${esc(r.no)}</td><td class="nm">${esc(r.name)}</td><td>${esc(r.join || r.joinRaw)}</td><td>${esc(r.shift)}</td><td class="n">${won(r.w)}</td><td class="n">${won(r.m)}</td><td class="n">${won(r.y)}</td>${ed ? `<td class="ed">${r.added ? `<span class="badge ${r.pending ? 'b-wait' : 'b-abs'}">${r.pending ? '확인 전' : '신규'}</span>` : ''}${r.hist && r.hist.some(h => h.what === '수정') ? '<span class="badge b-abs">변동</span>' : ''}<button type="button" class="btn sm" data-act="payEdit" data-sid="${esc(d.storeId)}" data-rid="${esc(r.rid)}">수정</button></td>` : ''}</tr>`).join('')).join('')}
+      ${jobs.map(j => rows.filter(r => r.job === j).map((r, i, a) => `<tr${i === 0 ? ' class="jfirst"' : ''}>${i === 0 ? `<th class="job" rowspan="${a.length}">${esc(j)}</th>` : ''}<td>${esc(r.no)}</td><td class="nm">${esc(r.name)}</td><td>${esc(r.join || r.joinRaw)}</td><td>${esc(r.shift)}</td><td class="n">${won(r.w)}</td><td class="n">${won(r.m)}</td><td class="n"${typeof r.y !== 'number' && typeof r.m === 'number' ? ' title="엑셀에 연봉이 비어 월×12로 채움"' : ''}>${won(yOf(r))}</td>${ed ? `<td class="ed">${r.added ? `<span class="badge ${r.pending ? 'b-wait' : 'b-abs'}">${r.pending ? '확인 전' : '신규'}</span>` : ''}${r.hist && r.hist.some(h => h.what === '수정') ? '<span class="badge b-abs">변동</span>' : ''}<button type="button" class="btn sm" data-act="payEdit" data-sid="${esc(d.storeId)}" data-rid="${esc(r.rid)}">수정</button></td>` : ''}</tr>`).join('')).join('')}
       </tbody><tfoot>
         <tr><th>합계</th><td colspan="4">${rows.length}명</td><td class="n">${won(sum('w'))}</td><td class="n">${won(sum('m'))}</td><td class="n">${won(sum('y'))}</td>${ed ? '<td></td>' : ''}</tr>
         <tr><th>현재 인원</th><td colspan="${7 + ed}">종일 ${by('종일')} · 반일 ${by('반일')} · 오전 ${by('오전')} · 오후 ${by('오후')} · 총 ${rows.length}</td></tr>
@@ -574,7 +576,7 @@
     const d = SAL.data[sid], r = d && d.rows.find(x => x.rid === rid), box = document.getElementById('payEditBox'); if (!r || !box) return;
     const hist = (r.hist || []).slice().reverse();
     box.innerHTML = `<form class="sheet form edit-pay" id="peForm"><h2 class="h2 top">급여 수정 <small>${esc(storeName(sid))} · ${esc(r.job)} · ${esc(r.name)}</small></h2>
-      <p class="hint">지금: 주 ${esc(r.w)}일 · 월 ${won(r.m)}원 · 연봉 ${won(r.y)}원</p>
+      <p class="hint">지금: 주 ${esc(r.w)}일 · 월 ${won(r.m)}원 · 연봉 ${won(yOf(r))}원</p>
       ${payFields('pe', r)}
       <label class="fl">적용 시작일<input type="date" id="peFrom" value="${todayKST()}" required></label>
       <label class="fl">사유 <small>(선택)</small><input id="peWhy" maxlength="60"></label>

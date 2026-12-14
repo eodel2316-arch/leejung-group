@@ -485,12 +485,16 @@
   //  → 그 사람의 계약 시간 = 월급 ÷ 26년 최저시급(표 범위 안으로), 27년에 필요한 월급 = 계약 시간 × 27년 최저시급
   const MINW = { 2026: 10320, 2027: 10700 };
   const CT = { 종일: { lo: 242, hi: 303.5 }, 반일: { lo: 118, hi: 124 } }, ctOf = (r, sid) => { const c = CT[r.shift]; return c && { lo: c.lo, hi: r.shift === '종일' && sid === 'mapo' ? 298.5 : c.hi }; };
-  const need27 = (r, sid) => { const c = ctOf(r, sid); if (!c || typeof r.m !== 'number') return 0; const h = Math.min(c.hi, Math.max(c.lo, r.m / MINW[2026])); return Math.max(0, Math.round(h * MINW[2027]) - r.m); };
-  const under26 = (r, sid) => { const c = ctOf(r, sid); return !!c && typeof r.m === 'number' && r.m < c.lo * MINW[2026]; };
+  // 기준 시급: 급여가 26년 자료면 26년 최저시급으로 계약 시간을 구하고, 27년 자료면 이미 27년 시급이라 가장 낮은 표 아래만 올림
+  const need27 = (r, sid, yr) => { const c = ctOf(r, sid); if (!c || typeof r.m !== 'number') return 0; const h = Math.min(c.hi, Math.max(c.lo, r.m / (MINW[yr] || MINW[2026]))); return Math.max(0, Math.round(h * MINW[2027]) - r.m); };
+  // ⚠ = 26년 최저 월급(최저시급 × 209시간) 미만 종일 근무자(12-14 과장님: 계약서 기준은 27년 예상에만)
+  const minMonth = y => MINW[y] * 209, under26 = r => r.shift === '종일' && typeof r.m === 'number' && r.m < minMonth(2026);
+  // 27년 예상은 27년 1월 급여부터 보임(12-14 과장님 「12월까지는 26년 기준」)
+  const show27 = ym => String(ym || '') >= '2027-01';
   const paySum = (d, id) => {
-    const rows = (d && d.rows) || [], sid = (d && d.storeId) || id, nd = rows.map(r => need27(r, sid));
+    const rows = (d && d.rows) || [], sid = (d && d.storeId) || id, yr = +String(ymOf(d)).slice(0, 4) || 2026, nd = rows.map(r => need27(r, sid, Math.min(yr, 2027)));
     return { ym: ymOf(d), date: (d && d.dataDate) || '', total: rows.reduce((t, r) => t + (typeof r.m === 'number' ? r.m : 0), 0), count: rows.length,
-      minUp27: nd.reduce((t, v) => t + v, 0), up27n: nd.filter(v => v > 0).length, under26: rows.filter(r => under26(r, sid)).length };
+      minUp27: nd.reduce((t, v) => t + v, 0), up27n: nd.filter(v => v > 0).length, under26: rows.filter(under26).length };
   };
   const sgn = (n, f) => (n > 0 ? '+' : n < 0 ? '−' : '') + f(Math.abs(n));
   function payCmp(d) { return cmpOf(d.storeId, paySum(d), d.prev); }
@@ -510,22 +514,22 @@
     const c = payCmp(d);
     const a = c.pv ? `${c.pv.ym && c.pv.ym !== prevYm(c.cur.ym) ? '비교 달' : '전월'}(${esc(ymLabel(c.pv.ym) || c.pv.date)}${c.pv.src === '손익' ? ' 손익 인건비' : ''}) ${won(c.pv.total)}원${c.pv.count != null ? ` · ${c.pv.count}명` : ''} → <b>${sgn(c.diff, won)}원</b>${c.dpct != null ? ` (${sgn(c.dpct, x => x.toFixed(1))}%)` : ''}${c.dcnt != null ? ` · 인원 ${sgn(c.dcnt, String)}명` : ''}` : '전월 자료 없음';
     const b = c.plan ? `${String(c.yr).slice(2)}년 ${c.mon}월 계획 인건비 ${won(c.plan)}천원 대비 <b class="${c.ppct > 100 ? 'err' : ''}">${c.ppct.toFixed(1)}%</b>` : (SAL.plan ? '사업계획 인건비 없음' : '사업계획을 불러오지 못했습니다');
-    const k = `회사 부담금(4대보험 ${c.rate.toFixed(3).replace(/0+$/, '')}%) ${won(c.burden)}원 → 총 인건비 <b>${won(c.all)}원</b> · 27년 예상 ${won(c.fc27)}원 <small>(최저임금 ${won(MINW[2027])}원·27년 요율${c.cur.up27n ? `, ${c.cur.up27n}명을 계약 시간 × 27년 최저시급까지 올림` : ''})</small>`;
-    const w = c.cur.under26 ? `<br><span class="err">근로계약서 가장 낮은 표보다 적은 사람 ${c.cur.under26}명(종일 242시간·반일 118시간 × 26년 최저시급 ${won(MINW[2026])}원 미만) — 확인 필요</span>` : '';
+    const k = `회사 부담금(4대보험 ${c.rate.toFixed(3).replace(/0+$/, '')}%) ${won(c.burden)}원 → 총 인건비 <b>${won(c.all)}원</b>` + (!show27(c.cur.ym) ? '' : ` · 27년 예상 ${won(c.fc27)}원 <small>(최저임금 ${won(MINW[2027])}원·27년 요율${c.cur.up27n ? `, ${c.cur.up27n}명을 계약 시간 × 27년 최저시급까지 올림` : ''})</small>`);
+    const w = c.cur.under26 ? `<br><span class="err">26년 최저 월급(${won(minMonth(2026))}원) 미만 종일 근무자 ${c.cur.under26}명 — 확인 필요</span>` : '';
     return a + '<br>' + b + '<br>' + k + w;
   }
   function payCmpTable(ids, list) {
     const L = list || ids.map(id => ({ id, c: payCmp(SAL.data[id]) })), T = k => L.reduce((t, x) => t + (x.c[k] || 0), 0);
     const tc = L.reduce((t, x) => t + x.c.cur.total, 0), tb = T('burden'), tf = T('fc27'), yrs = [...new Set(L.map(x => x.c.yr).filter(Boolean))], tp = L.every(x => x.c.pv) ? L.reduce((t, x) => t + x.c.pv.total, 0) : null, tpl = L.every(x => x.c.plan) ? T('plan') : null;
     const mons = [...new Set(L.map(x => x.c.mon).filter(Boolean))], pms = [...new Set(L.filter(x => x.c.pv).map(x => x.c.pv.ym))];
-    const yl = yrs.length === 1 ? String(yrs[0]).slice(2) + '년 ' : '';
-    return `<section class="sheet"><h2 class="h2 top">매장별 인건비 비교 <small>급여 · 회사 부담금 · 전월 대비 · 계획 대비 · 27년 예상</small></h2>
-      <div class="tw"><table class="mini cmp"><thead><tr><th>매장</th><th>급여 합계</th><th>회사 부담금</th><th>총 인건비</th><th>인원</th><th>전월${pms.length === 1 && pms[0] ? `<small>(${esc(ymLabel(pms[0]))}${L.every(x => !x.c.pv || x.c.pv.src === '손익') ? ' 손익 인건비' : ''})</small>` : ''}</th><th>증감</th><th>증감률</th><th>${yl}${mons.length === 1 ? mons[0] + '월 ' : ''}계획(천원)</th><th>계획 대비<small>(급여)</small></th><th>27년 예상<small>(총 인건비)</small></th></tr></thead><tbody>
-      ${L.map(({ id, c }) => `<tr><td>${esc(storeName(id))}${c.cur.under26 ? ` <small class="err" title="근로계약서 가장 낮은 표(종일 242시간·반일 118시간) × 26년 최저시급 미만">⚠${c.cur.under26}</small>` : ''}</td><td class="n">${won(c.cur.total)}</td><td class="n">${won(c.burden)}</td><td class="n">${won(c.all)}</td><td class="n">${c.cur.count}${c.dcnt != null ? ` <small>(${sgn(c.dcnt, String)})</small>` : ''}</td><td class="n">${c.pv ? won(c.pv.total) : '-'}</td><td class="n">${c.pv ? sgn(c.diff, won) : '-'}</td><td class="n">${c.dpct != null ? sgn(c.dpct, x => x.toFixed(1)) + '%' : '-'}</td><td class="n">${c.plan ? won(c.plan) : '-'}</td><td class="n${c.ppct > 100 ? ' err' : ''}">${c.ppct != null ? c.ppct.toFixed(1) + '%' : '-'}</td><td class="n">${won(c.fc27)}</td></tr>`).join('')}
-      </tbody><tfoot><tr><th>합계</th><td class="n">${won(tc)}</td><td class="n">${won(tb)}</td><td class="n">${won(tc + tb)}</td><td class="n">${L.reduce((t, x) => t + x.c.cur.count, 0)}</td><td class="n">${tp != null ? won(tp) : '-'}</td><td class="n">${tp != null ? sgn(tc - tp, won) : '-'}</td><td class="n">${tp ? sgn((tc - tp) / tp * 100, x => x.toFixed(1)) + '%' : '-'}</td><td class="n">${tpl ? won(tpl) : '-'}</td><td class="n">${tpl ? (tc / 1000 / tpl * 100).toFixed(1) + '%' : '-'}</td><td class="n">${won(tf)}</td></tr></tfoot></table></div>
+    const yl = yrs.length === 1 ? String(yrs[0]).slice(2) + '년 ' : '', s27 = L.some(x => show27(x.c.cur.ym));
+    return `<section class="sheet"><h2 class="h2 top">매장별 인건비 비교 <small>급여 · 회사 부담금 · 전월 대비 · 계획 대비${s27 ? ' · 27년 예상' : ''}</small></h2>
+      <div class="tw"><table class="mini cmp"><thead><tr><th>매장</th><th>급여 합계</th><th>회사 부담금</th><th>총 인건비</th><th>인원</th><th>전월${pms.length === 1 && pms[0] ? `<small>(${esc(ymLabel(pms[0]))}${L.every(x => !x.c.pv || x.c.pv.src === '손익') ? ' 손익 인건비' : ''})</small>` : ''}</th><th>증감</th><th>증감률</th><th>${yl}${mons.length === 1 ? mons[0] + '월 ' : ''}계획(천원)</th><th>계획 대비<small>(급여)</small></th>${s27 ? '<th>27년 예상<small>(총 인건비)</small></th>' : ''}</tr></thead><tbody>
+      ${L.map(({ id, c }) => `<tr><td>${esc(storeName(id))}${c.cur.under26 ? ` <small class="err" title="26년 최저 월급 미만 종일 근무자">⚠${c.cur.under26}</small>` : ''}</td><td class="n">${won(c.cur.total)}</td><td class="n">${won(c.burden)}</td><td class="n">${won(c.all)}</td><td class="n">${c.cur.count}${c.dcnt != null ? ` <small>(${sgn(c.dcnt, String)})</small>` : ''}</td><td class="n">${c.pv ? won(c.pv.total) : '-'}</td><td class="n">${c.pv ? sgn(c.diff, won) : '-'}</td><td class="n">${c.dpct != null ? sgn(c.dpct, x => x.toFixed(1)) + '%' : '-'}</td><td class="n">${c.plan ? won(c.plan) : '-'}</td><td class="n${c.ppct > 100 ? ' err' : ''}">${c.ppct != null ? c.ppct.toFixed(1) + '%' : '-'}</td>${s27 ? `<td class="n">${won(c.fc27)}</td>` : ''}</tr>`).join('')}
+      </tbody><tfoot><tr><th>합계</th><td class="n">${won(tc)}</td><td class="n">${won(tb)}</td><td class="n">${won(tc + tb)}</td><td class="n">${L.reduce((t, x) => t + x.c.cur.count, 0)}</td><td class="n">${tp != null ? won(tp) : '-'}</td><td class="n">${tp != null ? sgn(tc - tp, won) : '-'}</td><td class="n">${tp ? sgn((tc - tp) / tp * 100, x => x.toFixed(1)) + '%' : '-'}</td><td class="n">${tpl ? won(tpl) : '-'}</td><td class="n">${tpl ? (tc / 1000 / tpl * 100).toFixed(1) + '%' : '-'}</td>${s27 ? `<td class="n">${won(tf)}</td>` : ''}</tr></tfoot></table></div>
       <p class="hint">계획은 급여 기준 달과 같은 달의 <b>인건비</b> 줄(천원, 4대보험·퇴직급여는 계획에서 따로라 급여 합계와 견줌)입니다 — 26년은 「2026년 손익계획」, 27년부터는 「2027년 사업계획」.<br>
       회사 부담금 = 급여 합계 × (국민연금·건강·고용 절반 + 산재): 26년 국민연금 9.75%·건강 7.19%·고용 1.8%·산재 1% → ${coRate(2026).toFixed(2)}%, 27년 국민연금 10%·건강 7.19%·고용 2%(예상)·산재 1% → ${coRate(2027).toFixed(3)}%. 장기요양보험·보험료 상하한은 넣지 않았습니다.<br>
-      27년 예상 = 근로계약서 급여테이블 기준으로 올린 급여 + 27년 요율 회사 부담금. 계약서 월급은 「계약 시간(기본 209시간 + 연장·휴일 가산) × 최저시급」이라, 사람마다 계약 시간 = 월급 ÷ 26년 최저시급(${won(MINW[2026])}원)으로 보고(종일 242~303.5시간, 숙성육관 ~298.5시간, 반일 118~124시간) 27년 최저시급(${won(MINW[2027])}원)을 곱한 값보다 적으면 그만큼 올립니다. 오전·오후는 그대로 둡니다. ⚠ = 근로계약서 가장 낮은 표(종일 242시간·반일 118시간) × 26년 최저시급보다 적은 사람 수.<br>
+      ${s27 ? `27년 예상 = 근로계약서 급여테이블 기준으로 올린 급여 + 27년 요율 회사 부담금. 계약서 월급은 「계약 시간(기본 209시간 + 연장·휴일 가산) × 최저시급」이라, 사람마다 계약 시간 = 월급 ÷ 26년 최저시급(${won(MINW[2026])}원)으로 보고(종일 242~303.5시간, 숙성육관 ~298.5시간, 반일 118~124시간) 27년 최저시급(${won(MINW[2027])}원)을 곱한 값보다 적으면 그만큼 올립니다. 오전·오후는 그대로 둡니다.<br>` : '26년 12월 급여까지는 26년 기준(최저시급·보험 요율)만 보이고, 27년 예상은 27년 1월 급여부터 보입니다.<br>'}⚠ = 26년 최저 월급(최저시급 ${won(MINW[2026])}원 × 209시간 = ${won(minMonth(2026))}원) 미만 종일 근무자 수.<br>
       전월 = 「04_손익실적」 법인 파일의 매장 시트에서 급여 기준 달 바로 전달 실적의 <b>인건비</b> 줄(퇴직급여·복리후생비 빼고, 천원을 원으로). 손익 자료가 없는 달만 지난달 급여 엑셀과 견줍니다. 인원 증감은 지난달 급여 엑셀이 있을 때만 보입니다.${SAL.plan && SAL.plan.at ? ' 계획 읽은 때 ' + esc(SAL.plan.at) + '.' : ''} 월 급여 합계는 지금 화면의 월급(수정·입사 반영) 합계입니다.</p></section>`;
   }
 

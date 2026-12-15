@@ -488,7 +488,8 @@
   }
   // 급여 줄 ↔ 인원현황 사람 잇기: 같은 매장·같은 이름. 같은 이름이 둘이면(예: 나갔다 다시 들어온 사람) 입사일로 가리고, 못 가리면 잇지 않음(합계에 그대로 둠)
   // 인원현황 입사일이 하루 다르게 저장된 사람이 있어 하루 차이까지 같은 날로 봄
-  const nmKey = s => String(s || '').replace(/\s+/g, ''), nearDay = (a, b) => !!a && !!b && Math.abs(new Date(a) - new Date(b)) <= 864e5;
+  // 급여 엑셀에는 「이름(직함)」「이름(영문)」처럼 괄호가 붙은 사람이 있어 괄호는 빼고 견줌
+  const nmKey = s => String(s || '').replace(/[(（][^)）]*[)）]?/g, '').replace(/\s+/g, ''), nearDay = (a, b) => !!a && !!b && Math.abs(new Date(a) - new Date(b)) <= 864e5;
   function matchPids() {
     if (!SAL.ppl || !SAL.data) return;
     for (const sid in SAL.data) {

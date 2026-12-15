@@ -33,6 +33,7 @@
   async function aesKey(raw) { return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']); }
   async function seal(key, bytes) { const iv = rnd(12); const c = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes); return { i: b64u.enc(iv), c: b64u.enc(c) }; }
   async function open(key, box) { try { return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64u.dec(box.i) }, key, b64u.dec(box.c))); } catch (e) { throw new Error('잠긴 자료를 풀지 못했습니다(열쇠가 맞지 않음).'); } }
+  const hmacKey = raw => crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const Lock = {
     newSalt: () => b64u.enc(rnd(16)),
     newRaw: () => rnd(32),
@@ -43,6 +44,9 @@
     async decJSON(raw, s) { const [i, c] = String(s).split('.'); return JSON.parse(td.decode(await open(await aesKey(raw), { i, c }))); },
     async encBytes(raw, bytes) { const b = await seal(await aesKey(raw), bytes); return b.i + '.' + b.c; },
     async decBytes(raw, s) { const [i, c] = String(s).split('.'); return open(await aesKey(raw), { i, c }); },
+    // 매장 열쇠에서 「운영팀 합계」용 열쇠를 만듦(거꾸로 매장 열쇠는 알 수 없음) · 바뀌었는지 보는 표식
+    async feedKey(raw, sid) { return new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(raw), te.encode('opsfeed|' + sid))); },
+    async mark(raw, s) { return b64u.enc(await crypto.subtle.sign('HMAC', await hmacKey(raw), te.encode(s))); },
     b64u
   };
 

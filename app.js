@@ -452,7 +452,7 @@
       };
       return;
     }
-    touchSal();
+    touchSal(); freshen();
     if (hq) return renderPayHq();
     if (isOps()) return renderPayOps();
     const d = SAL.data[S.ses.storeId];
@@ -462,6 +462,7 @@
       ${d ? `<div class="paywrap">${payBlock(d, { edit: true })}</div>` : '<p class="empty">본사가 아직 이 매장 급여를 올리지 않았습니다.</p>'}</main>`;
   }
   async function unlockSal(pw) {
+    const lp = isOps() ? null : loadLeft();
     const o = await salApi('unlock', { pw });
     if (o.first) throw new Error('본사 급여 비밀번호를 먼저 정해야 합니다.');
     SAL.sal = o.sal; const wk = await Lock.wrapKeyFrom(pw, o.pepper, o.salt), keys = {}, data = {};
@@ -471,20 +472,89 @@
     for (const p of o.pay) if (keys[p.storeId] && p.storeId === 'ops') { ops = await Lock.decJSON(keys.ops, p.enc); payAt.ops = p.at; }
     for (const p of o.pay) if (keys[p.storeId] && p.storeId !== 'ops') { data[p.storeId] = await Lock.decJSON(keys[p.storeId], p.enc); payAt[p.storeId] = p.at; (data[p.storeId].rows || []).forEach((r, i) => { if (!r.rid) r.rid = 'x' + i; }); }
     let origRaw = null; if (o.origWrap) try { origRaw = await Lock.unwrap(wk, o.origWrap); } catch (e) {}
-    Object.assign(SAL, { open: true, t: isHq() ? 'HQ' : S.ses.storeId, wk, keys, data, payAt, ops, payN: o.pay.filter(p => p.storeId !== 'ops').length, peppers: o.peppers || { [isHq() ? 'HQ' : S.ses.storeId]: o.pepper }, origRaw, at: o.uploaded || (o.pay[0] || {}).at || '' });
-    await loadPlan();
-    if (isHq()) await refreshOps(pw);
+    Object.assign(SAL, { open: true, t: isHq() ? 'HQ' : S.ses.storeId, wk, keys, data, payAt, ops, payN: o.pay.filter(p => p.storeId !== 'ops').length, peppers: o.peppers || { [isHq() ? 'HQ' : S.ses.storeId]: o.pepper }, origRaw, feedSig: o.feedSig || {}, at: o.uploaded || (o.pay[0] || {}).at || '' });
+    await Promise.all([loadPlan(), lp, isOps() ? loadOpsLive().catch(e => { SAL.opsErr = e.message; }) : null]); matchPids();
+    if (isHq()) { await refreshOps(pw); await publishFeeds(); }
   }
-  // 운영팀용 합계(매장마다 월 급여 합계·인원·기준 달·전월): 본사 화면이 만들어 운영팀 열쇠로 잠가 둠. 이름·개인 급여는 넣지 않음
+
+  // ---------- 퇴사자는 급여 합계에서 바로 빠짐(12-15 과장님 「수정사항은 바로 반영되게」) ----------
+  // 급여 자료(엑셀)는 지우지 않고, 인원현황에서 퇴사인 사람만 화면·합계·인쇄에서 뺀다 → 복직시키면 저절로 돌아옴
+  // loadLeft: 인원현황을 다시 읽음. 바뀐 게 있으면 true
+  async function loadLeft() {
+    let ps; try { ps = (await api('people', { storeId: '' })).people; } catch (e) { SAL.leftErr = e.message; return false; }
+    const st = {}; ps.forEach(p => { st[p.id] = p.state; });
+    const ch = JSON.stringify(SAL.pst || null) !== JSON.stringify(st);
+    SAL.ppl = ps; SAL.pst = st; SAL.leftAt = Date.now(); SAL.leftErr = ''; return ch;
+  }
+  // 급여 줄 ↔ 인원현황 사람 잇기: 같은 매장·같은 이름. 같은 이름이 둘이면(예: 나갔다 다시 들어온 사람) 입사일로 가리고, 못 가리면 잇지 않음(합계에 그대로 둠)
+  // 인원현황 입사일이 하루 다르게 저장된 사람이 있어 하루 차이까지 같은 날로 봄
+  const nmKey = s => String(s || '').replace(/\s+/g, ''), nearDay = (a, b) => !!a && !!b && Math.abs(new Date(a) - new Date(b)) <= 864e5;
+  function matchPids() {
+    if (!SAL.ppl || !SAL.data) return;
+    for (const sid in SAL.data) {
+      const rows = SAL.data[sid].rows || [], ps = SAL.ppl.filter(p => p.storeId === sid), used = new Set(rows.map(r => r.pid).filter(Boolean));
+      const take = (r, l) => { if (!l.length) return; const p = l.find(x => x.state !== '퇴사') || l[0]; r.pid = p.id; used.add(p.id); };
+      const cand = r => ps.filter(p => !used.has(p.id) && nmKey(p.name) === nmKey(r.name));
+      rows.forEach(r => { if (!r.pid) take(r, cand(r).filter(p => nearDay(p.join, r.join))); });
+      rows.forEach(r => { if (!r.pid) { const c = cand(r); if (c.length === 1 && ps.filter(p => nmKey(p.name) === nmKey(r.name)).length === 1) take(r, c); } });
+    }
+  }
+  const isLeft = r => !!(r.pid && SAL.pst && SAL.pst[r.pid] === '퇴사');
+  const liveRows = d => ((d && d.rows) || []).filter(r => !isLeft(r));
+  // 매장 하나의 합계(사람 모두)와 직원별 몫을 매장 열쇠에서 나온 열쇠로 잠금. 운영팀은 합계에서 퇴사가 확인된 사람 몫만 받아 뺌
+  async function feedOf(sid, d, raw) {
+    const c = paySum(d, sid, true), base = { id: sid, total: c.total, count: c.count, pt: c.pt, ym: c.ym, minUp27: c.minUp27, up27n: c.up27n, under26: c.under26, prev: d.prev || null }, per = {};
+    (d.rows || []).filter(r => r.pid).forEach(r => { const x = paySum(Object.assign({}, d, { rows: [r] }), sid, true), o = per[r.pid] = per[r.pid] || [0, 0, 0, 0, 0, 0]; [x.count, x.total, x.pt, x.minUp27, x.up27n, x.under26].forEach((v, i) => { o[i] += v; }); });
+    const k = await Lock.feedKey(raw, sid), ids = Object.keys(per).sort(), left = {};
+    for (const id of ids) left[id] = await Lock.encJSON(k, per[id]);
+    return { sig: await Lock.mark(k, JSON.stringify([base, ids.map(id => [id, per[id]])])), base: await Lock.encJSON(k, base), left };
+  }
+  // 본사: 아직 안 올렸거나 달라진 매장 합계만 다시 올림
+  async function publishFeeds() {
+    try {
+      const out = {}, sigs = {};
+      for (const sid in SAL.data) { const f = await feedOf(sid, SAL.data[sid], SAL.keys[sid]), at = SAL.payAt[sid], was = (SAL.feedSig || {})[sid]; if (was && was.at === at && was.sig === f.sig) continue; out[sid] = Object.assign({ at }, f); sigs[sid] = { at, sig: f.sig }; }
+      if (!Object.keys(out).length) return;
+      const r = await salApi('saveFeeds', { feeds: out }); SAL.feedSig = SAL.feedSig || {}; (r.done || []).forEach(id => { SAL.feedSig[id] = sigs[id]; });
+    } catch (err) { toast('운영팀 합계를 새로 보내지 못했습니다: ' + err.message, true); }
+  }
+  // 운영팀: 지금 합계(매장이 고친 급여·퇴사 확인이 바로 보임)
+  async function loadOpsLive() {
+    const old = SAL.ops; if (!old || !old.fk) return false;
+    const l = await api('left'), o = await salApi('opsFeed', { ids: l.ids, at: l.at, sig: l.sig }), got = {};
+    for (const f of o.feeds) {
+      if (!old.fk[f.storeId]) continue; const k = Lock.b64u.dec(old.fk[f.storeId]), b = await Lock.decJSON(k, f.base);
+      for (const e of f.left) { const v = await Lock.decJSON(k, e); ['count', 'total', 'pt', 'minUp27', 'up27n', 'under26'].forEach((n, i) => { b[n] -= v[i]; }); }
+      got[f.storeId] = b;
+    }
+    const ord = S.stores.map(x => x.id), all = Object.assign({}, Object.fromEntries((old.stores || []).map(x => [x.id, x])), got);
+    const next = Object.keys(all).sort((a, b) => ord.indexOf(a) - ord.indexOf(b)).map(id => all[id]), ch = JSON.stringify(next) !== JSON.stringify(SAL.opsLive || null);
+    SAL.opsLive = next; SAL.opsErr = ''; SAL.leftAt = Date.now(); return ch;
+  }
+  // 급여 화면이 열려 있는 동안 다시 읽기: 화면에 들어올 때·앱으로 돌아올 때·1분마다. 고치는 중이면 다음에
+  async function freshen(force) {
+    if (!SAL.open || SAL.fresh || (!force && Date.now() - (SAL.leftAt || 0) < 3000)) return;
+    SAL.fresh = true; const me = SAL.sal;
+    try {
+      const ch = isOps() ? await loadOpsLive() : await loadLeft(); if (!SAL.open || SAL.sal !== me) return;
+      if (!isOps()) matchPids(); if (ch) SAL.dirty = true;
+      if ((SAL.dirty || force) && route().p === 'pay' && !document.querySelector('#payEditBox form, #hqPanel *')) { SAL.dirty = false; if (isOps()) renderPayOps(); else render(); }
+    } catch (e) { if (SAL.open) { SAL.opsErr = e.message; if (isOps() && route().p === 'pay') renderPayOps(); } }
+    finally { SAL.fresh = false; if (SAL.open) SAL.leftAt = Date.now(); else ['fresh', 'ppl', 'pst', 'leftAt', 'opsLive', 'opsErr', 'leftErr'].forEach(k => delete SAL[k]); }
+  }
+  const freshTick = () => { if (SAL.open && route().p === 'pay' && document.visibilityState === 'visible') freshen(); };
+  setInterval(freshTick, 60e3); document.addEventListener('visibilitychange', freshTick);
+  // 운영팀용 묶음: 매장별 합계 열쇠(fk)와 그때 합계. 본사 화면이 만들어 운영팀 열쇠로 잠가 둠. 이름·개인 급여는 넣지 않음
   function opsSummary(data) {
     const ord = S.stores.map(x => x.id);
     return { stores: Object.keys(data).filter(id => id !== 'ops').sort((a, b) => ord.indexOf(a) - ord.indexOf(b)).map(id => { const c = paySum(data[id], id); return { id, total: c.total, count: c.count, pt: c.pt, ym: c.ym, minUp27: c.minUp27, up27n: c.up27n, under26: c.under26, prev: data[id].prev || null }; }) };
   }
-  async function opsEnc(sum) { let raw = SAL.keys.ops, newKey = null; if (!raw) { raw = Lock.newRaw(); newKey = { hq: await Lock.wrap(SAL.wk, raw) }; } return { raw, newKey, enc: await Lock.encJSON(raw, Object.assign({ at: new Date().toLocaleString('sv-SE') }, sum)) }; }
-  // 본사가 급여를 열거나 고칠 때 합계가 달라졌으면 다시 잠가 올림(실패해도 급여 화면은 그대로 열림)
+  async function opsFk(sum) { const fk = {}; for (const x of sum.stores) if (SAL.keys[x.id]) fk[x.id] = Lock.b64u.enc(await Lock.feedKey(SAL.keys[x.id], x.id)); return fk; }
+  async function opsEnc(sum) { sum.fk = await opsFk(sum); let raw = SAL.keys.ops, newKey = null; if (!raw) { raw = Lock.newRaw(); newKey = { hq: await Lock.wrap(SAL.wk, raw) }; } return { raw, newKey, enc: await Lock.encJSON(raw, Object.assign({ at: new Date().toLocaleString('sv-SE') }, sum)) }; }
+  // 매장이 새로 생겨 열쇠가 달라졌을 때만 다시 잠가 올림(합계 자체는 매장별로 따로 올라감, 실패해도 급여 화면은 그대로 열림)
   async function refreshOps(pw) {
     try {
-      const sum = opsSummary(SAL.data); if (!sum.stores.length || (SAL.ops && JSON.stringify(SAL.ops.stores) === JSON.stringify(sum.stores))) return;
+      const sum = opsSummary(SAL.data); if (!sum.stores.length || (SAL.ops && JSON.stringify(SAL.ops.fk) === JSON.stringify(await opsFk(sum)))) return;
       const e = await opsEnc(sum), r = await salApi('savePay', { storeId: 'ops', enc: e.enc, base: (SAL.payAt || {}).ops || '', pw, by: byName() || '본사', what: '운영팀 합계 갱신', newKey: e.newKey });
       SAL.keys.ops = e.raw; SAL.ops = Object.assign({ at: r.at }, sum); SAL.payAt.ops = r.at; if (r.pepper) SAL.peppers.ops = r.pepper;
     } catch (err) { console.warn('운영팀 합계 갱신 못 함', err && err.message); }
@@ -514,8 +584,8 @@
   const show27 = ym => String(ym || '') >= '2027-01';
   // 파트타임(12-15 과장님 「정규직·파트타임 인원수 비율」) = 직무 「홀사원 (P.T)」이거나 근무조가 종일이 아닌 사람(반일·오전·오후), 나머지는 정규직
   const isPT = r => /P\.?T/i.test(r.job || '') || (!!r.shift && r.shift !== '종일');
-  const paySum = (d, id) => {
-    const rows = (d && d.rows) || [], sid = (d && d.storeId) || id, yr = +String(ymOf(d)).slice(0, 4) || 2026, nd = rows.map(r => need27(r, sid, Math.min(yr, 2027)));
+  const paySum = (d, id, all) => {  // all = 퇴사자도 넣어서(운영팀 합계 만들 때만)
+    const rows = all ? (d && d.rows) || [] : liveRows(d), sid = (d && d.storeId) || id, yr = +String(ymOf(d)).slice(0, 4) || 2026, nd = rows.map(r => need27(r, sid, Math.min(yr, 2027)));
     return { ym: ymOf(d), date: (d && d.dataDate) || '', total: rows.reduce((t, r) => t + (typeof r.m === 'number' ? r.m : 0), 0), count: rows.length, pt: rows.filter(isPT).length,
       minUp27: nd.reduce((t, v) => t + v, 0), up27n: nd.filter(v => v > 0).length, under26: rows.filter(under26).length };
   };
@@ -574,20 +644,23 @@
 
   // 연봉 칸이 비었고 월이 있으면 월×12(12-14 과장님 「월×12로 채워」 — 12월 엑셀에 연봉 빈 사람 5명)
   const yOf = r => typeof r.y === 'number' ? r.y : typeof r.m === 'number' ? r.m * 12 : r.y;
+  const waiting = r => r.pid && SAL.pst && SAL.pst[r.pid] ? SAL.pst[r.pid] === '입사 확인 대기' : !!r.pending;
   // 엑셀과 같은 칸: No · 성명 · 입사일 · 근무조 · 주 · 월 · 연봉, 직무별 줄
   function payBlock(d, opt) {
     const ed = !!(opt && opt.edit), cols = d.cols && d.cols.length === 7 ? d.cols : ['No', '성명', '입사일', '근무조', '주', '월', '연봉'];
-    const rows = d.rows || [], jobs = []; rows.forEach(r => { if (jobs.indexOf(r.job) < 0) jobs.push(r.job); });
+    const rows = liveRows(d), gone = ed ? (d.rows || []).filter(isLeft) : [], jobs = []; rows.forEach(r => { if (jobs.indexOf(r.job) < 0) jobs.push(r.job); });
     jobs.sort((a, b) => (JOBS.indexOf(a) < 0 ? 99 : JOBS.indexOf(a)) - (JOBS.indexOf(b) < 0 ? 99 : JOBS.indexOf(b)));
     const sum = k => rows.reduce((t, r) => { const v = k === 'y' ? yOf(r) : r[k]; return t + (typeof v === 'number' ? v : 0); }, 0);
     const by = s => rows.filter(r => r.shift === s).length, hall = rows.filter(r => HALL.indexOf(r.job) >= 0), kit = rows.filter(r => HALL.indexOf(r.job) < 0);
     return `<table class="pay"><caption>${esc(d.label || storeName(d.storeId))}</caption>
       <thead><tr><th>직무</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}${ed ? '<th></th>' : ''}</tr></thead><tbody>
-      ${jobs.map(j => rows.filter(r => r.job === j).map((r, i, a) => `<tr${i === 0 ? ' class="jfirst"' : ''}>${i === 0 ? `<th class="job" rowspan="${a.length}">${esc(j)}</th>` : ''}<td>${esc(r.no)}</td><td class="nm">${esc(r.name)}</td><td>${esc(r.join || r.joinRaw)}</td><td>${esc(r.shift)}</td><td class="n">${won(r.w)}</td><td class="n">${won(r.m)}</td><td class="n"${typeof r.y !== 'number' && typeof r.m === 'number' ? ' title="엑셀에 연봉이 비어 월×12로 채움"' : ''}>${won(yOf(r))}</td>${ed ? `<td class="ed">${r.added ? `<span class="badge ${r.pending ? 'b-wait' : 'b-abs'}">${r.pending ? '확인 전' : '신규'}</span>` : ''}${r.hist && r.hist.some(h => h.what === '수정') ? '<span class="badge b-abs">변동</span>' : ''}<button type="button" class="btn sm" data-act="payEdit" data-sid="${esc(d.storeId)}" data-rid="${esc(r.rid)}">수정</button></td>` : ''}</tr>`).join('')).join('')}
+      ${jobs.map(j => rows.filter(r => r.job === j).map((r, i, a) => `<tr${i === 0 ? ' class="jfirst"' : ''}>${i === 0 ? `<th class="job" rowspan="${a.length}">${esc(j)}</th>` : ''}<td>${esc(r.no)}</td><td class="nm">${esc(r.name)}</td><td>${esc(r.join || r.joinRaw)}</td><td>${esc(r.shift)}</td><td class="n">${won(r.w)}</td><td class="n">${won(r.m)}</td><td class="n"${typeof r.y !== 'number' && typeof r.m === 'number' ? ' title="엑셀에 연봉이 비어 월×12로 채움"' : ''}>${won(yOf(r))}</td>${ed ? `<td class="ed">${r.added ? `<span class="badge ${waiting(r) ? 'b-wait' : 'b-abs'}">${waiting(r) ? '확인 전' : '신규'}</span>` : ''}${r.hist && r.hist.some(h => h.what === '수정') ? '<span class="badge b-abs">변동</span>' : ''}<button type="button" class="btn sm" data-act="payEdit" data-sid="${esc(d.storeId)}" data-rid="${esc(r.rid)}">수정</button></td>` : ''}</tr>`).join('')).join('')}
       </tbody><tfoot>
         <tr><th>합계</th><td colspan="4">${rows.length}명</td><td class="n">${won(sum('w'))}</td><td class="n">${won(sum('m'))}</td><td class="n">${won(sum('y'))}</td>${ed ? '<td></td>' : ''}</tr>
         <tr><th>현재 인원</th><td colspan="${7 + ed}">종일 ${by('종일')} · 반일 ${by('반일')} · 오전 ${by('오전')} · 오후 ${by('오후')} · 총 ${rows.length}</td></tr>
         <tr><th>홀 / 주방</th><td colspan="${7 + ed}">홀 ${hall.length}명 · 월 ${won(hall.reduce((t, r) => t + (+r.m || 0), 0))} / 주방 ${kit.length}명 · 월 ${won(kit.reduce((t, r) => t + (+r.m || 0), 0))}</td></tr>
+        ${gone.length ? `<tr class="gone"><th>퇴사 제외</th><td colspan="${7 + ed}">${gone.map(r => esc(r.name) + ' <small>' + esc(r.job) + '</small>').join(', ')} — 인원현황에서 퇴사로 확인돼 합계에서 뺐습니다.</td></tr>` : ''}
+        ${ed && SAL.leftErr ? `<tr><th>알림</th><td colspan="${7 + ed}" class="err">인원현황을 읽지 못해 퇴사자가 빠지지 않았을 수 있습니다.</td></tr>` : ''}
         ${ed ? `<tr class="cmp"><th>비교</th><td colspan="${7 + ed}">${cmpLine(d)}</td></tr>` : ''}
       </tfoot></table>`;
   }
@@ -615,8 +688,9 @@
     if (!raw) { if (!isHq()) throw new Error('이 매장 급여 열쇠가 없습니다. 본사에 문의해 주세요.'); raw = Lock.newRaw(); newKey = { hq: await Lock.wrap(SAL.wk, raw) }; }
     const d = JSON.parse(JSON.stringify(SAL.data[sid] || { storeId: sid, label: storeName(sid), cols: ['No', '성명', '입사일', '근무조', '주', '월', '연봉'], rows: [], dataDate: '' }));
     mutate(d);
-    const enc = await Lock.encJSON(raw, d);
-    const r = await salApi('savePay', { storeId: sid, enc, base: (SAL.payAt || {})[sid] || '', pw, by, what, newKey });
+    const enc = await Lock.encJSON(raw, d), feed = await feedOf(sid, d, raw);
+    const r = await salApi('savePay', { storeId: sid, enc, base: (SAL.payAt || {})[sid] || '', pw, by, what, newKey, feed });
+    (SAL.feedSig = SAL.feedSig || {})[sid] = { at: r.at, sig: feed.sig };
     SAL.keys[sid] = raw; SAL.data[sid] = d; (SAL.payAt = SAL.payAt || {})[sid] = r.at; if (r.pepper) SAL.peppers[sid] = r.pepper;
     if (isHq()) await refreshOps(pw);
   }
@@ -679,10 +753,11 @@
   }
 
   function renderPayOps() {
-    const o = SAL.ops, L = o ? o.stores.map(x => ({ id: x.id, c: cmpOf(x.id, { total: x.total, count: x.count, pt: x.pt, ym: x.ym, minUp27: x.minUp27 || 0, up27n: x.up27n || 0, under26: x.under26 || 0 }, x.prev) })) : [];
+    const o = SAL.ops, st = o ? SAL.opsLive || o.stores : [], L = o ? st.map(x => ({ id: x.id, c: cmpOf(x.id, { total: x.total, count: x.count, pt: x.pt, ym: x.ym, minUp27: x.minUp27 || 0, up27n: x.up27n || 0, under26: x.under26 || 0 }, x.prev) })) : [];
     $app.innerHTML = bar('급여 합계', '운영팀 · 전 매장', '#/') + `<main class="page wide">
-      <div class="sum"><span>${o ? '본사가 정리한 때 ' + esc(o.at || '') : ''}</span><span class="sp"></span><button class="btn sm" data-act="salClose">닫기</button></div>
-      ${L.length ? payCmpTable(null, L) + '<p class="hint">매장별 합계만 보입니다(이름·개인 급여 없음). 본사가 급여를 열거나 고칠 때 새로 정리됩니다.</p>' : '<p class="empty">본사가 아직 급여 합계를 정리하지 않았습니다.</p>'}</main>`;
+      <div class="sum"><span>${!o ? '' : SAL.opsLive ? '지금 기준 · ' + new Date(SAL.leftAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) + ' 확인' : '본사가 정리한 때 ' + esc(o.at || '')}</span><span class="sp"></span>${o && o.fk ? '<button class="btn sm" data-act="opsFresh">새로 고침</button>' : ''}<button class="btn sm" data-act="salClose">닫기</button></div>
+      ${SAL.opsErr ? `<p class="err">지금 합계를 다시 읽지 못했습니다(${esc(SAL.opsErr)}). 「새로 고침」을 눌러 주세요.</p>` : ''}
+      ${L.length ? payCmpTable(null, L) + '<p class="hint">매장별 합계만 보입니다(이름·개인 급여 없음). 입사·급여 수정은 저장하는 대로, 퇴사는 본사가 확인하는 대로 바로 반영됩니다.</p>' : '<p class="empty">본사가 아직 급여 합계를 정리하지 않았습니다.</p>'}</main>`;
   }
   function renderPayHq() {
     const ids = Object.keys(SAL.data), stores = S.stores.filter(s => s.id !== 'HQ' && SAL.data[s.id]);
@@ -791,7 +866,7 @@
         pay[id] = await Lock.encJSON(raw, { storeId: id, label: st.label, cols: st.cols, rows: st.rows.map((r, i) => Object.assign({ rid: 'x' + i }, r)), dataDate: pr.dataDate, title: pr.title, file: file.name, at, prev });
         SAL.keys[id] = raw;
       }
-      { const nd = {}; for (const id in pay) nd[id] = await Lock.decJSON(SAL.keys[id], pay[id]); const e = await opsEnc(opsSummary(nd)); pay.ops = e.enc; if (e.newKey) keys.ops = { store: '', hq: e.newKey.hq }; SAL.keys.ops = e.raw; UP.ops = Object.assign({}, opsSummary(nd)); }
+      { const nd = {}; for (const id in pay) nd[id] = await Lock.decJSON(SAL.keys[id], pay[id]); const e = await opsEnc(opsSummary(nd)); pay.ops = e.enc; if (e.newKey) keys.ops = { store: '', hq: e.newKey.hq }; SAL.keys.ops = e.raw; UP.ops = Object.assign({ fk: await opsFk(opsSummary(nd)) }, opsSummary(nd)); }
       let origRaw = SAL.origRaw, origWrap = null; if (!origRaw) { origRaw = Lock.newRaw(); origWrap = await Lock.wrap(SAL.wk, origRaw); }
       const orig = { name: file.name, enc: await Lock.encBytes(origRaw, new Uint8Array(buf)), wrap: origWrap };
       const r = await salApi('upload', { pay, keys, orig });
@@ -800,6 +875,7 @@
       const opsSum = UP.ops; delete pay.ops;
       for (const id in pay) SAL.data[id] = await Lock.decJSON(SAL.keys[id], pay[id]);
       SAL.at = r.at; SAL.payAt = { ops: r.at }; for (const id in pay) SAL.payAt[id] = r.at; SAL.payN = Object.keys(pay).length; SAL.ops = Object.assign({ at: r.at }, opsSum); UP = null; S.people = null;
+      await loadLeft(); matchPids(); await publishFeeds();
       toast(`급여 ${Object.keys(pay).length}곳을 올리고 인원현황에 반영했습니다.`, true); renderPayHq();
     } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = '이대로 올리기'; }
   }
@@ -819,7 +895,8 @@
       const e = await opsEnc(opsSummary(next)); pay.ops = e.enc;
       const r = await salApi('upload', { pay, keys: e.newKey ? { ops: { store: '', hq: e.newKey.hq } } : {}, prevOnly: true });
       for (const id of ids) { SAL.data[id] = next[id]; SAL.payAt[id] = r.at; }
-      SAL.keys.ops = e.raw; SAL.ops = Object.assign({ at: r.at }, opsSummary(next)); SAL.payAt.ops = r.at;
+      SAL.keys.ops = e.raw; SAL.ops = Object.assign({ at: r.at, fk: await opsFk(opsSummary(next)) }, opsSummary(next)); SAL.payAt.ops = r.at;
+      await publishFeeds();
       UP = null; toast(`전월 비교 자료를 ${ids.length}곳에 넣었습니다.`, true); renderPayHq();
     } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = '전월 비교용으로만 넣기'; }
   }
@@ -843,6 +920,7 @@
       b.disabled = true; try { await api('confirm', { rid: b.dataset.id, ok: a === 'ok', by }); toast(a === 'ok' ? '확인했습니다.' : '반려했습니다.'); await loadPeople(true); renderPeople(); } catch (err) { toast(err.message, true); b.disabled = false; }
     }
     else if (a === 'photo') { const box = document.getElementById('photoBox'); box.innerHTML = '<div class="loading">사진 받는 중…</div>'; try { const o = await api('photo', { pid: route().a }); box.innerHTML = o.photo ? `<img class="cert-img" src="${esc(o.photo)}" alt="보건증 사진">` : '<p class="empty">사진 없음</p>'; } catch (err) { box.innerHTML = `<p class="err">${esc(err.message)}</p>`; } }
+    else if (a === 'opsFresh') { b.disabled = true; b.textContent = '읽는 중…'; await freshen(true); if (SAL.open && route().p === 'pay') renderPayOps(); }
     else if (a === 'salClose') { closeSal(); location.hash = '#/'; }
     else if (a === 'print') { const id = S.ses.storeId; printPay([id], storeName(id) + ' 급여 현황'); }
     else if (a === 'printOne') { const id = LS.get('group.payStore'); printPay([id], storeName(id) + ' 급여 현황'); }

@@ -646,16 +646,18 @@
   // 연봉 칸이 비었고 월이 있으면 월×12(12-14 과장님 「월×12로 채워」 — 12월 엑셀에 연봉 빈 사람 5명)
   const yOf = r => typeof r.y === 'number' ? r.y : typeof r.m === 'number' ? r.m * 12 : r.y;
   const waiting = r => r.pid && SAL.pst && SAL.pst[r.pid] ? SAL.pst[r.pid] === '입사 확인 대기' : !!r.pending;
+  // No 는 엑셀 양식의 자리 번호(건너뜀·입사자는 빈칸) 대신 위에서부터 1, 2, 3…(12-16 과장님). 같은 직무 안에서는 입사일 순 — 인원현황 인쇄와 같음
+  const byJoin = (a, b) => String(a.join || '9999').localeCompare(String(b.join || '9999'));
   // 엑셀과 같은 칸: No · 성명 · 입사일 · 근무조 · 주 · 월 · 연봉, 직무별 줄
   function payBlock(d, opt) {
     const ed = !!(opt && opt.edit), cols = d.cols && d.cols.length === 7 ? d.cols : ['No', '성명', '입사일', '근무조', '주', '월', '연봉'];
-    const rows = liveRows(d), gone = ed ? (d.rows || []).filter(isLeft) : [], jobs = []; rows.forEach(r => { if (jobs.indexOf(r.job) < 0) jobs.push(r.job); });
+    let no = 0; const rows = liveRows(d), gone = ed ? (d.rows || []).filter(isLeft) : [], jobs = []; rows.forEach(r => { if (jobs.indexOf(r.job) < 0) jobs.push(r.job); });
     jobs.sort((a, b) => (JOBS.indexOf(a) < 0 ? 99 : JOBS.indexOf(a)) - (JOBS.indexOf(b) < 0 ? 99 : JOBS.indexOf(b)));
     const sum = k => rows.reduce((t, r) => { const v = k === 'y' ? yOf(r) : r[k]; return t + (typeof v === 'number' ? v : 0); }, 0);
     const by = s => rows.filter(r => r.shift === s).length, hall = rows.filter(r => HALL.indexOf(r.job) >= 0), kit = rows.filter(r => HALL.indexOf(r.job) < 0);
     return `<table class="pay"><caption>${esc(d.label || storeName(d.storeId))}</caption>
       <thead><tr><th>직무</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}${ed ? '<th></th>' : ''}</tr></thead><tbody>
-      ${jobs.map(j => rows.filter(r => r.job === j).map((r, i, a) => `<tr${i === 0 ? ' class="jfirst"' : ''}>${i === 0 ? `<th class="job" rowspan="${a.length}">${esc(j)}</th>` : ''}<td>${esc(r.no)}</td><td class="nm">${esc(r.name)}</td><td>${esc(r.join || r.joinRaw)}</td><td>${esc(r.shift)}</td><td class="n">${won(r.w)}</td><td class="n">${won(r.m)}</td><td class="n"${typeof r.y !== 'number' && typeof r.m === 'number' ? ' title="엑셀에 연봉이 비어 월×12로 채움"' : ''}>${won(yOf(r))}</td>${ed ? `<td class="ed">${r.added ? `<span class="badge ${waiting(r) ? 'b-wait' : 'b-abs'}">${waiting(r) ? '확인 전' : '신규'}</span>` : ''}${r.hist && r.hist.some(h => h.what === '수정') ? '<span class="badge b-abs">변동</span>' : ''}<button type="button" class="btn sm" data-act="payEdit" data-sid="${esc(d.storeId)}" data-rid="${esc(r.rid)}">수정</button></td>` : ''}</tr>`).join('')).join('')}
+      ${jobs.map(j => rows.filter(r => r.job === j).sort(byJoin).map((r, i, a) => `<tr${i === 0 ? ' class="jfirst"' : ''}>${i === 0 ? `<th class="job" rowspan="${a.length}">${esc(j)}</th>` : ''}<td>${++no}</td><td class="nm">${esc(r.name)}</td><td>${esc(r.join || r.joinRaw)}</td><td>${esc(r.shift)}</td><td class="n">${won(r.w)}</td><td class="n">${won(r.m)}</td><td class="n"${typeof r.y !== 'number' && typeof r.m === 'number' ? ' title="엑셀에 연봉이 비어 월×12로 채움"' : ''}>${won(yOf(r))}</td>${ed ? `<td class="ed">${r.added ? `<span class="badge ${waiting(r) ? 'b-wait' : 'b-abs'}">${waiting(r) ? '확인 전' : '신규'}</span>` : ''}${r.hist && r.hist.some(h => h.what === '수정') ? '<span class="badge b-abs">변동</span>' : ''}<button type="button" class="btn sm" data-act="payEdit" data-sid="${esc(d.storeId)}" data-rid="${esc(r.rid)}">수정</button></td>` : ''}</tr>`).join('')).join('')}
       </tbody><tfoot>
         <tr><th>합계</th><td colspan="4">${rows.length}명</td><td class="n">${won(sum('w'))}</td><td class="n">${won(sum('m'))}</td><td class="n">${won(sum('y'))}</td>${ed ? '<td></td>' : ''}</tr>
         <tr><th>현재 인원</th><td colspan="${7 + ed}">종일 ${by('종일')} · 반일 ${by('반일')} · 오전 ${by('오전')} · 오후 ${by('오후')} · 총 ${rows.length}</td></tr>

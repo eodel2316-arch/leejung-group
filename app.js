@@ -259,14 +259,15 @@
   function byName() { return LS.get('group.by') || ''; }
   function needBy(el) { const v = (el && el.value || '').trim(); if (!v) { toast('등록하는 사람 이름을 넣어 주세요.'); el && el.focus(); return null; } LS.set('group.by', v); return v; }
 
-  // 사진 줄이기(긴 변 1600px, JPEG)
+  // 사진 크기 맞추기(긴 변 1600px, JPEG). 화면 캡처처럼 작은 사진은 3배까지 키움 — 작으면 보건증 글자가 틀리게 읽힘(12-17). 투명한 그림은 흰 바탕으로
   async function shrink(file) {
     if (!file) return '';
     if (!/^image\//.test(file.type || 'image/')) throw new Error('사진 파일만 넣을 수 있습니다.');
     let img;
     try { img = await createImageBitmap(file); } catch (e) { img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('사진을 읽지 못했습니다. 다른 사진으로 해 주세요.')); i.src = URL.createObjectURL(file); }); }
-    const k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.82);
+    const k = Math.min(3, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    g.drawImage(img, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', k > 1 ? 0.9 : 0.82);
   }
 
   async function renderPerson(pid, fresh) {

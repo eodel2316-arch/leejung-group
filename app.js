@@ -62,7 +62,7 @@
   // 그래서 같은 주소 아래 두 앱을 그룹 앱 화면 안(iframe)에 띄운다: 로그인 정보(localStorage·sessionStorage)를 같이 쓰고,
   // 앱 범위(scope) 안이라 홈 화면 아이콘을 다시 추가하지 않아도 된다. 두 앱의 머리줄은 숨기고 제목·저장 상태만 그룹 앱 머리줄로 옮긴다.
   // 뒤로 가도 화면을 닫지 않고 숨겨 둔다(입력하던 수량·점검이 날아가지 않게, 다시 열 때 바로 뜨게). 그룹 앱 로그아웃 때 닫는다.
-  const EMB = {}, EMB_DEF = { silsa: { t: '월말 실사', url: () => CFG.SILSA_PAGE }, inspect: { t: '무드 · 육부 점검', url: () => CFG.INSPECT_PAGE } };
+  const EMB = {}, EMB_DEF = { silsa: { t: '월말 실사', url: () => CFG.SILSA_PAGE }, inspect: { t: '매장 점검', url: () => CFG.INSPECT_PAGE } };
   // 안쪽 머리줄은 숨기고(제목·저장 상태는 그룹 머리줄로), 안쪽 로그아웃 단추도 숨김(로그아웃은 그룹 앱에서 — 안에서 하면 비밀번호를 또 묻게 됨)
   const EMB_CSS = 'header.bar{position:absolute!important;left:-9999px!important;top:-9999px!important;visibility:hidden!important}[data-act="logout"]{display:none!important}.account{display:none!important}';  // .account = 점검 첫 화면 「지금 로그인·자동 로그인·로그아웃」 칸
   function embDoc(e) { try { return e.frame.contentDocument; } catch (x) { return null; } }
@@ -212,7 +212,7 @@
         ${h && h.pending ? `<a class="note gold" href="#/people">${hq ? '확인 기다리는 입사·퇴사·휴직' : '본사 확인 기다리는 등록'} ${h.pending}건</a>` : ''}
         ${isOps() ? '<nav class="tiles"><a class="tile lock" href="#/pay"><b>급여 합계</b><small>매장별 인건비 · 인원 · 계획 · 전월</small></a></nav>' : `<nav class="tiles">
           <a class="tile" href="#/go/silsa"><b>월말 실사</b><small>수량 입력 · 실사표 인쇄</small></a>
-          <a class="tile" href="#/go/inspect"><b>무드 · 육부 점검</b><small>점검 · 조치</small></a>
+          <a class="tile" href="#/go/inspect"><b>매장 점검</b><small>무드 · 육부 · 주방</small></a>
           <a class="tile" href="#/people"><b>인원현황</b><small>입사 · 퇴사 · 휴직 · 보건증</small></a>
           <a class="tile lock" href="#/pay"><b>급여</b><small>급여 비밀번호 필요</small></a>
         </nav>`}

@@ -227,6 +227,10 @@
   // ---------- 인원현황 ----------
   const dLeft = d => Math.round((new Date(d + 'T00:00:00Z') - new Date(todayKST() + 'T00:00:00Z')) / 864e5);
   const certInfo = c => { if (!c) return { left: null, exp: '' }; const d = new Date(c + 'T00:00:00Z'); d.setUTCFullYear(d.getUTCFullYear() + 1); return { exp: d.toISOString().slice(0, 10), left: Math.round((d - new Date(todayKST() + 'T00:00:00Z')) / 864e5) }; };
+  // 이미 끝났거나 곧 끝나는 보건증 안내(12-19): 재발급본은 인쇄일만 새 날짜라 매장이 갱신된 줄 알기 쉬움 → 검진일로 계산한 유효기간을 알려 줌
+  const certWarn = d => { const c = certInfo(d); if (c.left == null || c.left > 30 || c.left < -3650) return null; // 연도를 치는 중(0002년 등)이면 조용히
+    return c.left < 0 ? { over: true, t: `유효기간이 ${c.exp}로 끝난 보건증입니다. 재발급이 아니라 보건소에서 새로 검진받아야 합니다.` } : { over: false, t: `유효기간이 ${c.exp}까지입니다(${c.left ? c.left + '일 남음' : '오늘 끝남'}). 재발급이 아니라 보건소에서 새로 검진받아야 합니다.` }; };
+  const certWarnLive = (inId, outId) => { const i = document.getElementById(inId), o = document.getElementById(outId), f = () => { const w = certWarn(i.value); o.hidden = !w; o.textContent = w ? w.t : ''; o.className = 'note ' + (w && w.over ? 'red' : 'gold'); }; i.addEventListener('input', f); i.addEventListener('change', f); f(); };
   const stBadge = p => p.state === '재직' ? '' : `<span class="badge ${p.state === '휴직' ? 'b-abs' : p.state === '퇴사' ? 'b-out' : 'b-wait'}">${esc(p.state)}</span>`;
   const KIND = { join: '입사', leave: '퇴사', absence: '휴직', back: '복직' };
   async function loadPeople(force) {
@@ -283,6 +287,7 @@
       <form class="sheet form" id="certForm">
         <div class="seg" role="group" aria-label="등록할 서류"><button type="button" data-ck="cert" aria-pressed="true">보건증</button><button type="button" data-ck="recv" aria-pressed="false">접수증(발급 전)</button></div>
         <label class="fl"><span id="cDateT">검진일</span><input type="date" id="cDate" value="${esc(p.cert)}" max="${todayKST()}" required></label>
+        <p class="note" id="cExp" role="status" hidden></p>
         <label class="fl" id="cDueL" hidden>발급예정일 <small>(접수증에 적힌 날짜)</small><input type="date" id="cDue"></label>
         <label class="fl"><span id="cPhotoT">보건증 사진 <small>(필수 · 보건증 앞면 전체가 반듯하게)</small></span><input type="file" id="cPhoto" accept="image/*" required></label>
         <p class="hint" id="cHint">사진의 글자를 읽어 보건증(건강진단결과서)인지, 이름·검진일이 맞는지 확인합니다. 보건증이 아닌 사진은 저장되지 않습니다.</p>
@@ -315,11 +320,11 @@
         <label class="fl">고치는 사람<input id="eBy" value="${esc(byName())}" maxlength="20" required></label>
         <button class="btn" type="submit">고친 내용 저장</button></form>` : ''}
     </main>`;
-    const after = async msg => { toast(msg); await loadPeople(true); renderPerson(pid, true); };
+    const after = async (msg, long) => { toast(msg, long); await loadPeople(true); renderPerson(pid, true); };
     // 저장해 둔 목록으로 먼저 그리고, 새로 받아 바뀌었으면 다시 그림(다른 사람이 접수증·보건증을 올렸을 수 있음)
     if (!fresh) loadPeople(true).then(() => { const q = (S.people || []).find(x => x.id === pid); if (q && route().p === 'p' && route().a === pid && JSON.stringify(q) !== JSON.stringify(p) && !document.querySelector('#certForm input[type=file]').files.length) renderPerson(pid, true); }).catch(() => {});
     // 보건증 / 접수증(발급 전) 고르기 — 12-14 과장님 「보건증 접수증도 등록 가능하게」
-    let ck = 'cert'; const cf = document.getElementById('certForm');
+    let ck = 'cert'; const cf = document.getElementById('certForm'); certWarnLive('cDate', 'cExp');
     cf.querySelectorAll('[data-ck]').forEach(b => b.onclick = () => {
       ck = b.dataset.ck; const r = ck === 'recv'; cf.querySelectorAll('[data-ck]').forEach(x => x.setAttribute('aria-pressed', x === b));
       document.getElementById('cDueL').hidden = !r; document.getElementById('cDue').required = r;
@@ -333,7 +338,7 @@
       const file = document.getElementById('cPhoto').files[0]; if (!file) return toast(what + ' 사진을 넣어 주세요.');
       const due = r ? document.getElementById('cDue').value : ''; if (r && !due) return toast('접수증의 발급예정일을 넣어 주세요.');
       const btn = e.target.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = what + ' 사진 확인 중…';
-      try { const photo = await shrink(file); const fc = document.getElementById('cForce'); await api('cert', { pid, kind: r ? 'recv' : 'cert', cert: document.getElementById('cDate').value, due, photo, by, force: !!(fc && fc.checked), foreign: document.getElementById('cForeign').checked }); await after(r ? `접수증을 확인하고 저장했습니다. 발급예정일(${due})이 지나면 보건증 사진을 다시 올려 주세요.` : '보건증을 확인하고 저장했습니다.'); }
+      try { const photo = await shrink(file), cd = document.getElementById('cDate').value, w = certWarn(cd); const fc = document.getElementById('cForce'); await api('cert', { pid, kind: r ? 'recv' : 'cert', cert: cd, due, photo, by, force: !!(fc && fc.checked), foreign: document.getElementById('cForeign').checked }); await after(w ? `${what} 사진은 저장했습니다. 다만 ${w.t}` : r ? `접수증을 확인하고 저장했습니다. 발급예정일(${due})이 지나면 보건증 사진을 다시 올려 주세요.` : '보건증을 확인하고 저장했습니다.', !!w); }
       catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = what + ' 저장'; }
     };
     const mf = document.getElementById('moveForm');
@@ -368,6 +373,7 @@
       <label class="fl">입사일<input type="date" id="jDate" required></label>
       <h3 class="sub">보건증 <small>있으면 검진일과 사진을 함께</small></h3>
       <label class="fl">검진일<input type="date" id="jCert" max="${todayKST()}"></label>
+      <p class="note" id="jExp" role="status" hidden></p>
       <label class="fl">보건증 사진 <small>(보건증 앞면 전체가 반듯하게 · 아직 보건증이 없으면 접수증 사진)</small><input type="file" id="jPhoto" accept="image/*"></label>
       <label class="chk"><input type="checkbox" id="jRecv"> 아직 보건증이 안 나와 접수증(보건소 진료비 영수증)을 올림</label>
       <label class="fl" id="jDueL" hidden>발급예정일 <small>(접수증에 적힌 날짜)</small><input type="date" id="jDue"></label>
@@ -387,6 +393,7 @@
         : `<p class="note">${hq ? '본사 급여 비밀번호를 먼저 정해야 급여를 넣을 수 있습니다(급여 화면).' : '이 매장 급여 비밀번호가 아직 없어 급여는 본사가 넣습니다.'}</p>`;
       bindPayFields('j');
     }).catch(err => { const box = document.getElementById('jPay'); if (box) box.innerHTML = `<p class="err">${esc(err.message)}</p>`; });
+    certWarnLive('jCert', 'jExp');
     document.getElementById('jRecv').onchange = e => { document.getElementById('jDueL').hidden = !e.target.checked; };
     document.getElementById('joinForm').onsubmit = async e => {
       e.preventDefault(); const by = needBy(document.getElementById('jBy')); if (!by) return;
@@ -403,12 +410,14 @@
         const photo = await shrink(file), jf = document.getElementById('jForce');
         const o = await api('register', { kind: 'join', storeId: hq ? sid : '', name, job: v('jJob'), shift: v('jShift'), join: v('jDate'), cert: v('jCert'), due: jr ? v('jDue') : '', photo, force: !!(jf && jf.checked), foreign: document.getElementById('jForeign').checked, by });
         let msg = o.dup ? '이미 같은 사람이 등록돼 있습니다.' : hq ? '입사 등록했습니다.' : '입사 등록했습니다. 본사 확인을 기다립니다.';
+        const jw = !o.dup && file && certWarn(v('jCert'));
         if (pay && !o.dup) {
           try {
             await savePayFor(sid, d => d.rows.push({ rid: 'a' + Date.now().toString(36), pid: o.person.id, no: '', name, join: v('jDate'), joinRaw: '', shift: v('jShift'), job: v('jJob'), w: pay.w, m: pay.m, y: pay.y, added: todayKST(), pending: !hq, hist: [{ at: todayKST(), what: '입사', to: pay, by }] }), v('jApw'), by, '입사 1명');
             msg += ' 급여도 저장했습니다.';
           } catch (err) { msg = '입사는 등록했지만 급여는 저장하지 못했습니다: ' + err.message; }
         }
+        if (jw) msg += ' 다만 보건증은 ' + jw.t;
         closeSal(); toast(msg, true);
         S.people = null; location.hash = '#/people';
       } catch (err) { closeSal(); toast(err.message, true); btn.disabled = false; btn.textContent = '입사 등록'; }

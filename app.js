@@ -57,6 +57,26 @@
   function route() { const h = location.hash.replace(/^#\/?/, ''); const [p, a] = h.split('/'); return { p: p || 'home', a: a ? decodeURIComponent(a) : '' }; }
   window.addEventListener('hashchange', render);
 
+  // ---------- 맨 위로(TOP) 단추(12-21 과장님) ----------
+  // 화면을 조금 내리면 오른쪽 아래에 나타남. 실사·점검은 안쪽 화면(iframe)이 따로 움직이므로 열려 있는 쪽을 올린다.
+  // 안쪽에 확인 창·사진 크게 보기·인쇄 화면이 떠 있으면 숨기고, 실사 아래 고정 줄(.foot)이 있으면 그 위로 올려 둔다.
+  const $top = document.createElement('button'); $top.type = 'button'; $top.className = 'to-top'; $top.hidden = true; $top.setAttribute('aria-label', '맨 위로');
+  $top.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 14l6-6 6 6"/></svg><span>TOP</span>';
+  document.body.appendChild($top);
+  function topWin() { const r = route(), e = r.p === 'go' && EMB[r.a]; if (!e || e.wrap.hidden) return window; const d = embDoc(e); return d && d.defaultView; }
+  function topSync() {
+    const w = topWin(), d = w && w.document, inner = w && w !== window; let show = !!(S.ses && w && d.body && w.scrollY > 300), up = 0;
+    const act = show && d.activeElement; if (act && (act.tagName === 'TEXTAREA' || (act.tagName === 'INPUT' && !/^(checkbox|radio|button|file)$/.test(act.type)))) show = false;  // 글자·수량을 넣는 동안은 칸을 가리지 않게 숨김
+    if (show && inner) {
+      if (d.querySelector('.veil, .sheet-pop, .zoom, body.printing')) show = false;
+      const f = d.querySelector('.foot'); if (f && w.getComputedStyle(f).position === 'fixed') up = f.getBoundingClientRect().height;
+    }
+    $top.style.setProperty('--up', Math.round(up) + 'px'); $top.hidden = !show;
+  }
+  $top.onclick = () => { const w = topWin(); if (w) w.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
+  function topWatch(w) { w.addEventListener('scroll', topSync, { passive: true }); ['focusin', 'focusout'].forEach(n => w.document.addEventListener(n, () => setTimeout(topSync, 60))); }
+  topWatch(window);
+
   // ---------- 실사·점검을 그룹 앱 안에서 열기 ----------
   // 다른 주소로 넘어가면 아이폰 홈 화면 앱이 브라우저 창(주소줄·사파리 단추)으로 열고 저장 공간도 달라 로그인을 또 묻는다.
   // 그래서 같은 주소 아래 두 앱을 그룹 앱 화면 안(iframe)에 띄운다: 로그인 정보(localStorage·sessionStorage)를 같이 쓰고,
@@ -64,7 +84,7 @@
   // 뒤로 가도 화면을 닫지 않고 숨겨 둔다(입력하던 수량·점검이 날아가지 않게, 다시 열 때 바로 뜨게). 그룹 앱 로그아웃 때 닫는다.
   const EMB = {}, EMB_DEF = { silsa: { t: '월말 실사', url: () => CFG.SILSA_PAGE }, inspect: { t: '매장 점검', url: () => CFG.INSPECT_PAGE } };
   // 안쪽 머리줄은 숨기고(제목·저장 상태는 그룹 머리줄로), 안쪽 로그아웃 단추도 숨김(로그아웃은 그룹 앱에서 — 안에서 하면 비밀번호를 또 묻게 됨)
-  const EMB_CSS = 'header.bar{position:absolute!important;left:-9999px!important;top:-9999px!important;visibility:hidden!important}[data-act="logout"]{display:none!important}.account{display:none!important}';  // .account = 점검 첫 화면 「지금 로그인·자동 로그인·로그아웃」 칸
+  const EMB_CSS = 'header.bar{position:absolute!important;left:-9999px!important;top:-9999px!important;visibility:hidden!important}[data-act="logout"]{display:none!important}.account{display:none!important}body::after{content:"";display:block;height:40px}@media print{body::after{display:none}}';  // .account = 점검 첫 화면 「지금 로그인·자동 로그인·로그아웃」 칸, body::after = 맨 아래에서 TOP 단추가 마지막 줄을 가리지 않게 둔 여백
   function embDoc(e) { try { return e.frame.contentDocument; } catch (x) { return null; } }
   function embSync(k) {
     const e = EMB[k], d = e && embDoc(e); if (!d) return;
@@ -118,9 +138,10 @@
     const e = EMB[k], d = embDoc(e); if (!d || !d.documentElement) return;
     if (!d.getElementById('grpEmbed')) { const st = d.createElement('style'); st.id = 'grpEmbed'; st.textContent = EMB_CSS; (d.head || d.documentElement).appendChild(st); }
     if (e.mo) e.mo.disconnect();
-    let tick = 0; e.mo = new MutationObserver(() => { if (!tick) tick = requestAnimationFrame(() => { tick = 0; embSync(k); embCheck(k); }); });
+    let tick = 0; e.mo = new MutationObserver(() => { if (!tick) tick = requestAnimationFrame(() => { tick = 0; embSync(k); embCheck(k); topSync(); }); });
     e.mo.observe(d.documentElement, { childList: true, subtree: true, characterData: true });
-    embSync(k); embCheck(k);
+    topWatch(d.defaultView);
+    embSync(k); embCheck(k); topSync();
   }
   function embBack(k) {
     const e = EMB[k], d = e && embDoc(e), b = d && d.querySelector('header.bar .bar-back');
@@ -150,10 +171,11 @@
       e.frame.src = EMB_DEF[k].url();
     }
     Object.keys(EMB).forEach(x => { EMB[x].wrap.hidden = x !== k; });
-    $app.hidden = true; window.scrollTo(0, 0);
+    $app.hidden = true; window.scrollTo(0, 0); topSync();
   }
 
   function render() {
+    requestAnimationFrame(topSync);
     if (!S.ses) { embClear(); return renderLogin(); }
     const r = route();
     if (r.p === 'go' && EMB_DEF[r.a] && !isOps()) return renderEmbed(r.a);

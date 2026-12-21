@@ -26,7 +26,7 @@ a { color: inherit; text-decoration: none; }
 svg { width: 20px; height: 20px; display: block; }
 :focus-visible { outline: 2px solid var(--gold-line); outline-offset: 2px; }
 [hidden] { display: none !important; }
-.page { padding: 16px 16px calc(48px + env(safe-area-inset-bottom)); max-width: 720px; margin: 0 auto; }
+.page { padding: 16px 16px calc(84px + env(safe-area-inset-bottom)); max-width: 720px; margin: 0 auto; }
 .page.wide { max-width: 1200px; }
 .h2 { font-size: 16px; font-weight: 700; margin: 28px 2px 10px; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .h2.top { margin-top: 0; }
@@ -146,6 +146,14 @@ table.mini th { color: var(--mute); font-weight: 600; }
 /* 알림 띠(아래 뜨는 글) */
 .toast { position: fixed; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--forest); color: #fff; padding: 11px 16px; border-radius: 10px; font-size: 14px; max-width: calc(100% - 32px); z-index: 50; box-shadow: 0 6px 20px rgba(11,43,33,.28); }
 
+/* 맨 위로(TOP) 단추 — app.js topSync. --up = 실사 아래 고정 줄 높이 */
+.to-top { position: fixed; right: calc(16px + env(safe-area-inset-right)); bottom: calc(18px + var(--up, 0px) + env(safe-area-inset-bottom)); z-index: 35; width: 50px; height: 50px; padding: 0; border: 1.5px solid var(--gold-line); border-radius: 50%;
+  background: var(--forest); color: #fff; font: 700 11px/1 var(--font); letter-spacing: .4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; cursor: pointer; box-shadow: 0 4px 14px rgba(11,43,33,.28); -webkit-tap-highlight-color: transparent; }
+.to-top[hidden] { display: none; }
+.to-top svg { width: 18px; height: 18px; color: var(--gold); margin-top: -3px; }
+.to-top:active { background: var(--forest-2); }
+.to-top:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+
 /* ===== 전 매장 매출판 — 다른 화면과 같은 밝은 판 ===== */
 .sb { margin: 26px 0 0; color: var(--ink); }
 .sb-empty { background: var(--sheet); border-radius: var(--r-sheet); color: var(--mute); font-size: 14px; padding: 18px 14px; text-align: center; box-shadow: var(--shadow); }
@@ -215,7 +223,7 @@ body.printing { padding: 0; }
 .printing table.pay th, .printing table.pay td { padding: 2px 4px; }
 .printing table.pay thead th { background: #E8EDE9; color: #000; }
 .printing table.pay caption { color: #000; }
-@media print { .bar, .toast, .hq-tools, .btn { display: none !important; } }
+@media print { .bar, .to-top, .toast, .hq-tools, .btn { display: none !important; } }
 /* 2차: 급여 수정·입사 급여 칸 */
 h3.sub { font-size: 14px; margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
 h3.sub small { font-weight: 400; color: var(--mute); font-size: 12.5px; margin-left: 6px; }

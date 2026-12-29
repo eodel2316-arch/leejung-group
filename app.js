@@ -101,7 +101,8 @@
   // 뒤로 가도 화면을 닫지 않고 숨겨 둔다(입력하던 수량·점검이 날아가지 않게, 다시 열 때 바로 뜨게). 그룹 앱 로그아웃 때 닫는다.
   const EMB = {}, EMB_DEF = { silsa: { t: '월말 실사', url: () => CFG.SILSA_PAGE }, inspect: { t: '매장 점검', url: () => CFG.INSPECT_PAGE } };
   // 안쪽 머리줄은 숨기고(제목·저장 상태는 그룹 머리줄로), 안쪽 로그아웃 단추도 숨김(로그아웃은 그룹 앱에서 — 안에서 하면 비밀번호를 또 묻게 됨)
-  const EMB_CSS = 'header.bar{position:absolute!important;left:-9999px!important;top:-9999px!important;visibility:hidden!important}[data-act="logout"]{display:none!important}.account{display:none!important}body::after{content:"";display:block;height:40px}@media print{body::after{display:none}}';  // .account = 점검 첫 화면 「지금 로그인·자동 로그인·로그아웃」 칸, body::after = 맨 아래에서 TOP 단추가 마지막 줄을 가리지 않게 둔 여백
+  // --bar-h(실사 앱이 고정 줄을 놓는 머리줄 높이)는 0으로: 머리줄을 숨겼는데 58px 를 그대로 비워 PC·노트북에서 품목 찾기·전체 품목·인쇄 줄이 요약 칸 밑에 가려졌다(12-29 시청점)
+  const EMB_CSS = ':root{--bar-h:0px!important}header.bar{position:absolute!important;left:-9999px!important;top:-9999px!important;visibility:hidden!important}[data-act="logout"]{display:none!important}.account{display:none!important}body::after{content:"";display:block;height:40px}@media print{body::after{display:none}}';  // .account = 점검 첫 화면 「지금 로그인·자동 로그인·로그아웃」 칸, body::after = 맨 아래에서 TOP 단추가 마지막 줄을 가리지 않게 둔 여백
   function embDoc(e) { try { return e.frame.contentDocument; } catch (x) { return null; } }
   function embSync(k) {
     const e = EMB[k], d = e && embDoc(e); if (!d) return;

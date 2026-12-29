@@ -18,6 +18,9 @@
   const named = l => l.map(s => { const c = CFG.STORES.find(x => x[0] === s.id); return c ? Object.assign({}, s, { name: c[1] }) : s; });
   const storeName = id => { if (id === 'HQ') return '본사'; const s = S.stores.find(x => x.id === id); return s ? s.name : id; };
   const isHq = () => S.ses && S.ses.role === 'hq';
+  const isHr = () => S.ses && S.ses.role === 'hr';  // 인사팀(12-29): 인사행정만(전 매장). 급여·매출·실사·점검·스케줄 지우기는 안 됨 — 저장소에서도 막음
+  const isAdm = () => isHq() || isHr();  // 인사행정에서 본사처럼 하는 계정
+  const notStore = id => id === 'HQ' || id === 'ops' || id === 'hr';
   const isOps = () => S.ses && S.ses.role === 'ops';  // 운영팀(12-14): 매출판 + 급여 「매장별 합계」만
 
   // ---------- 세션 ----------
@@ -43,7 +46,7 @@
 
   // 실사·점검 앱에도 같은 비밀번호로 로그인해 둔다(세 앱 화면이 같은 주소 아래라 저장 공간을 같이 씀)
   async function bridgeLogin(storeId, pw, remember) {
-    if (!CFG.BRIDGE_LOGIN || storeId === 'ops') return;
+    if (!CFG.BRIDGE_LOGIN || storeId === 'ops' || storeId === 'hr') return;
     const st = S.stores.find(x => x.id === storeId) || {}, put = (k, v) => { if (remember === false) sessionStorage.setItem(k, JSON.stringify(v)); else LS.set(k, v); };
     const sid = storeId === 'HQ' ? 'HQ' : st.silsa || storeId, iid = storeId === 'HQ' ? 'HQ' : st.inspect || storeId;
     const jobs = [], why = {};
@@ -180,10 +183,13 @@
     requestAnimationFrame(topSync);
     if (!S.ses) { embClear(); return renderLogin(); }
     const r = route();
-    if (r.p === 'go' && EMB_DEF[r.a] && !isOps()) return renderEmbed(r.a);
+    if (r.p === 'go' && EMB_DEF[r.a] && !isOps() && !isHr()) return renderEmbed(r.a);
     embHideAll();
     if (isOps() && r.p !== 'pay') return renderHome();
+    if (isHr() && (r.p === 'pay' || r.p === 'go')) return renderHome();
+    if (r.p !== 'sched') { SC.up = null; SC.list = null; SC.cur = {}; SC.ym = ''; SC.week = -1; }  // 나갔다 다시 열면 새로 읽음
     if (r.p === 'people') return renderPeople();
+    if (r.p === 'sched') return renderSched(r.a);
     if (r.p === 'p') return renderPerson(r.a);
     if (r.p === 'join') return renderJoin();
     if (r.p === 'pay') return renderPay();
@@ -226,29 +232,29 @@
   // ---------- 메인 ----------
   const ddayTxt = left => left == null ? '미등록' : left > 0 ? 'D-' + left : left === 0 ? 'D-day' : 'D+' + (-left);
   async function renderHome() {
-    const hq = isHq(), me = hq ? null : S.stores.find(x => x.id === S.ses.storeId);
+    const hq = isAdm(), me = hq ? null : S.stores.find(x => x.id === S.ses.storeId);
     const draw = () => {
       const h = S.home, certs = h ? h.certs : [];
       const soon = certs.filter(c => c.left != null), none = certs.filter(c => c.left == null);
-      $app.innerHTML = bar(CFG.STORES.some(x => x[0] === S.ses.storeId) ? storeName(S.ses.storeId) : S.ses.name || storeName(S.ses.storeId), hq ? '본사 · 전 매장' : '이정 그룹') + `<main class="page">
+      $app.innerHTML = bar(CFG.STORES.some(x => x[0] === S.ses.storeId) ? storeName(S.ses.storeId) : S.ses.name || storeName(S.ses.storeId), isHr() ? '인사행정 · 전 매장' : hq ? '본사 · 전 매장' : '이정 그룹') + `<main class="page">
         ${soon.length ? `<section class="alert" aria-label="보건증 만료 임박·재등록"><h2>보건증 ${soon.some(c => c.due && c.dueLeft <= 0) ? '재등록 · ' : ''}만료 임박</h2>${soon.map(c => { const re = c.due && c.dueLeft <= 0; return `<a class="al-row${c.left < 0 || re ? ' over' : ''}" href="#/p/${encodeURIComponent(c.pid)}"><b class="dd">${re ? '재등록' : ddayTxt(c.left)}</b><span>${hq ? esc(storeName(c.storeId)) + ' · ' : ''}${esc(c.name)}</span><small>${re ? `발급예정 ${esc(c.due)} 지남 · 보건증 사진 다시 올리기` : '만료 ' + esc(c.exp)}</small></a>`; }).join('')}<p class="al-foot">새 검진일을 넣으면 사라집니다.</p></section>` : ''}
-        ${none.length ? `<a class="note" href="#/people">보건증 검진일이 없는 직원 ${none.length}명 — 인원현황에서 넣어 주세요</a>` : ''}
+        ${none.length ? `<a class="note" href="#/people">보건증 검진일이 없는 직원 ${none.length}명 — 인사행정에서 넣어 주세요</a>` : ''}
         ${h && h.pending ? `<a class="note gold" href="#/people">${hq ? '확인 기다리는 입사·퇴사·휴직' : '본사 확인 기다리는 등록'} ${h.pending}건</a>` : ''}
-        ${isOps() ? '<nav class="tiles"><a class="tile lock" href="#/pay"><b>급여 합계</b><small>매장별 인건비 · 인원 · 계획 · 전월</small></a></nav>' : `<nav class="tiles">
+        ${isHr() ? '<nav class="tiles"><a class="tile" href="#/people"><b>직원</b><small>입사 · 퇴사 · 휴직 · 보건증</small></a><a class="tile" href="#/sched"><b>근무 스케줄</b><small>매장별 · 월별</small></a></nav>' : isOps() ? '<nav class="tiles"><a class="tile lock" href="#/pay"><b>급여 합계</b><small>매장별 인건비 · 인원 · 계획 · 전월</small></a></nav>' : `<nav class="tiles">
           <a class="tile" href="#/go/silsa"><b>월말 실사</b><small>수량 입력 · 실사표 인쇄</small></a>
           <a class="tile" href="#/go/inspect"><b>매장 점검</b><small>무드 · 육부 · 주방</small></a>
-          <a class="tile" href="#/people"><b>인원현황</b><small>입사 · 퇴사 · 휴직 · 보건증</small></a>
+          <a class="tile" href="#/people"><b>인사행정</b><small>직원 · 보건증 · 근무 스케줄</small></a>
           <a class="tile lock" href="#/pay"><b>급여</b><small>급여 비밀번호 필요</small></a>
         </nav>`}
-        <div id="sales">${h ? SalesBoard.html(h.sales, { myKey: me && me.salesKey }) : '<div class="loading">불러오는 중…</div>'}</div>
+        ${isHr() ? '' : `<div id="sales">${h ? SalesBoard.html(h.sales, { myKey: me && me.salesKey }) : '<div class="loading">불러오는 중…</div>'}</div>`}
       </main>`;
-      if (h) SalesBoard.draw(document.getElementById('sales'), h.sales, { myKey: me && me.salesKey });
+      if (h && !isHr()) SalesBoard.draw(document.getElementById('sales'), h.sales, { myKey: me && me.salesKey });
     };
     draw();
-    try { S.home = await api('home'); if (route().p === 'home' && S.ses) draw(); } catch (e) { if (S.ses) { const el = document.getElementById('sales'); if (el) el.innerHTML = `<p class="err">${esc(e.message)}</p>`; } }
+    try { S.home = await api('home'); if (route().p === 'home' && S.ses) draw(); } catch (e) { if (S.ses) { const el = document.getElementById('sales'); if (el) el.innerHTML = `<p class="err">${esc(e.message)}</p>`; else toast(e.message, true); } }
   }
 
-  // ---------- 인원현황 ----------
+  // ---------- 인사행정(12-29 과장님: 「인원현황」 이름을 바꿈) — 직원 ----------
   const dLeft = d => Math.round((new Date(d + 'T00:00:00Z') - new Date(todayKST() + 'T00:00:00Z')) / 864e5);
   const certInfo = c => { if (!c) return { left: null, exp: '' }; const d = new Date(c + 'T00:00:00Z'); d.setUTCFullYear(d.getUTCFullYear() + 1); return { exp: d.toISOString().slice(0, 10), left: Math.round((d - new Date(todayKST() + 'T00:00:00Z')) / 864e5) }; };
   // 이미 끝났거나 곧 끝나는 보건증 안내(12-19): 재발급본은 인쇄일만 새 날짜라 매장이 갱신된 줄 알기 쉬움 → 검진일로 계산한 유효기간을 알려 줌
@@ -259,12 +265,12 @@
   const KIND = { join: '입사', leave: '퇴사', absence: '휴직', back: '복직' };
   async function loadPeople(force) {
     if (S.people && !force) return;
-    const o = await api('people', { storeId: isHq() ? (S.pstore || '') : '' });
+    const o = await api('people', { storeId: isAdm() ? (S.pstore || '') : '' });
     S.people = o.people; S.reqs = o.reqs;
   }
   function reqText(r) { const b = r.body || {}; return r.kind === 'join' ? `${b.name} · ${b.job} · ${b.shift} · 입사 ${b.join}` : r.kind === 'leave' ? `퇴사일 ${b.date}${b.reason ? ' · ' + b.reason : ''}` : r.kind === 'absence' ? `휴직 ${b.from} ~ ${b.to}${b.reason ? ' · ' + b.reason : ''}` : `복직 ${b.date || ''}`; }
   async function renderPeople() {
-    const hq = isHq();
+    const hq = isAdm();
     const draw = () => {
       const list = (S.people || []).filter(p => S.showLeft ? p.state === '퇴사' : p.state !== '퇴사');
       const pend = (S.reqs || []).filter(r => r.state === '대기');
@@ -272,8 +278,8 @@
       const groups = {}; list.forEach(p => { const k = hq && !S.pstore ? p.storeId : (JOBS.indexOf(p.job) >= 0 ? p.job : '기타'); (groups[k] = groups[k] || []).push(p); });
       const keys = hq && !S.pstore ? S.stores.map(s => s.id).filter(k => groups[k]) : JOBS.concat(['기타']).filter(k => groups[k]);
       const cnt = (S.people || []).filter(p => p.state === '재직').length, abs = (S.people || []).filter(p => p.state === '휴직').length;
-      $app.innerHTML = bar('인원현황', hq ? (S.pstore ? storeName(S.pstore) : '전 매장') : storeName(S.ses.storeId), '#/') + `<main class="page">
-        ${hq ? `<label class="fl inline">매장<select id="pStore"><option value="">전 매장</option>${S.stores.filter(s => s.id !== 'HQ' && s.id !== 'ops').map(s => `<option value="${esc(s.id)}"${S.pstore === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>` : ''}
+      $app.innerHTML = bar('인사행정', hq ? (S.pstore ? storeName(S.pstore) : '전 매장') : storeName(S.ses.storeId), '#/') + `<main class="page">${hrSeg('people')}
+        ${hq ? `<label class="fl inline">매장<select id="pStore"><option value="">전 매장</option>${S.stores.filter(s => !notStore(s.id)).map(s => `<option value="${esc(s.id)}"${S.pstore === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>` : ''}
         <div class="sum"><span>재직 <b>${cnt}</b>명</span>${abs ? `<span>휴직 <b>${abs}</b>명</span>` : ''}<span class="sp"></span>${hq ? '<button class="btn sm" data-act="printPeople">엑셀 양식으로 인쇄</button>' : ''}<a class="btn sm pri" href="#/join">입사 등록</a></div>
         ${pend.length ? `<section class="sheet pend"><h2>${hq ? '확인 기다리는 등록' : '본사 확인 기다리는 등록'} <small>${pend.length}건</small></h2>${pend.map(r => `<div class="pr"><div><b>${esc(KIND[r.kind] || r.kind)}</b> ${hq ? esc(storeName(r.storeId)) + ' · ' : ''}${esc(r.kind === 'join' ? '' : pname(r.pid) + ' · ')}${esc(reqText(r))}<small>${esc(r.by)} · ${esc(r.at)}</small></div>${hq ? `<div class="pr-b"><button class="btn sm pri" data-act="ok" data-id="${esc(r.id)}">확인</button><button class="btn sm" data-act="no" data-id="${esc(r.id)}">반려</button></div>` : '<span class="badge b-wait">대기</span>'}</div>`).join('')}</section>` : ''}
         <div class="seg" role="group"><button data-act="tab" data-v="0" aria-pressed="${!S.showLeft}">재직·휴직</button><button data-act="tab" data-v="1" aria-pressed="${S.showLeft}">퇴사자</button></div>
@@ -284,6 +290,90 @@
     draw();
     try { await loadPeople(true); if (route().p === 'people') draw(); } catch (e) { toast(e.message); }
   }
+  // ---------- 근무 스케줄(12-29 과장님): 매장·달마다 표준 근무스케줄표 엑셀을 올리고 주간·한 달로 봄 ----------
+  const SC = { ym: '', list: null, cur: {}, view: '', week: -1, up: null };
+  const hrSeg = on => `<div class="seg hr-seg" role="group"><a href="#/people" aria-pressed="${on === 'people'}">직원</a><a href="#/sched" aria-pressed="${on === 'sched'}">근무 스케줄</a></div>`;
+  const schStores = () => S.stores.filter(s => s.salesKey || (s.salesKey === undefined && CFG.STORES.some(c => c[0] === s.id)));
+  const schMeta = (sid, ym) => (SC.list || []).find(m => m.storeId === sid && m.ym === ym);
+  // 처음 여는 달: 오늘이 들어 있는 스케줄이 있으면 그 달(12월 표가 1월 3일까지 가는 식), 없으면 이번 달
+  function schFirstYm(sid) { const t = todayKST(), m = (SC.list || []).filter(x => (!sid || x.storeId === sid) && x.from <= t && t <= Sched.addDays(x.from, x.n - 1)).map(x => x.ym).sort(); return m[0] || t.slice(0, 7); }
+  const schNav = () => `<div class="ym-nav"><button class="btn sm" data-act="schYm" data-v="-1" aria-label="지난달">‹</button><b>${esc(Sched.ymText(SC.ym))}</b><button class="btn sm" data-act="schYm" data-v="1" aria-label="다음 달">›</button></div>`;
+  async function renderSched(arg) {
+    const hq = isAdm(), sid = hq ? arg : S.ses.storeId, here = () => S.ses && route().p === 'sched' && (!hq || route().a === (arg || ''));
+    if (SC.up && SC.up.sid !== sid) SC.up = null;
+    const fail = e => { if (here()) { const el = document.getElementById('schBody'); if (el) el.innerHTML = `<p class="err">${esc(e.message)}</p>`; } };
+    if (!SC.list) {
+      $app.innerHTML = bar('인사행정', hq ? (sid ? storeName(sid) : '전 매장') : storeName(sid), hq && sid ? '#/sched' : '#/') + `<main class="page">${sid && hq ? '' : hrSeg('sched')}<div id="schBody"><div class="loading">스케줄 불러오는 중…</div></div></main>`;
+    }
+    try { if (!SC.list) SC.list = (await api('schedList')).list; } catch (e) { return fail(e); }
+    if (!here()) return;
+    if (!SC.ym) SC.ym = schFirstYm(sid);
+    if (hq && !sid) return drawSchedAll();
+    drawSched(sid);
+    const m = schMeta(sid, SC.ym), k = sid + '|' + SC.ym, c = SC.cur[k];
+    if (m && !(c && c.at === m.at)) { try { const o = await api('schedGet', { storeId: sid, ym: SC.ym }); SC.cur[k] = o.sched; if (here() && k === sid + '|' + SC.ym) drawSched(sid); } catch (e) { fail(e); } }
+  }
+  function drawSchedAll() {
+    const L = schStores(), on = L.filter(s => schMeta(s.id, SC.ym)).length;
+    $app.innerHTML = bar('인사행정', '전 매장', '#/') + `<main class="page">${hrSeg('sched')}${schNav()}
+      <div class="sum"><span>올린 매장 <b>${on}</b> / ${L.length}곳</span></div>
+      <div class="sheet list" id="schBody">${L.map(s => { const m = schMeta(s.id, SC.ym); return `<a class="row" href="#/sched/${esc(s.id)}"><div class="r-main"><b>${esc(s.name)}</b><small>${m ? `${m.count}명 · ${esc(String(m.at).slice(5, 16))} ${esc(m.by)}` : '아직 없음'}</small></div><span class="badge ${m ? 'b-ok' : 'b-none'}">${m ? '올림' : '안 올림'}</span></a>`; }).join('')}</div></main>`;
+  }
+  function schView(s, act) {
+    const today = todayKST(), W = Sched.weeks(s), month = (SC.view || (innerWidth >= 1000 ? 'month' : 'week')) === 'month';
+    if (SC.week < 0 || SC.week >= W.length) { const i = W.findIndex(w => w.from <= today && today <= w.to); SC.week = i < 0 ? 0 : i; }
+    return `<div class="seg" role="group"><button data-act="schView" data-v="week" aria-pressed="${!month}">주간</button><button data-act="schView" data-v="month" aria-pressed="${month}">한 달</button></div>
+      ${month ? '' : `<div class="wk" role="group">${W.map((w, i) => `<button data-act="schWeek" data-v="${i}" aria-pressed="${i === SC.week}">${i + 1}주<small>${Sched.md(w.from)}~${Sched.md(w.to)}</small></button>`).join('')}</div>`}
+      ${Sched.table(s, month ? s.rows[0].d.map((_, i) => i) : W[SC.week].i, today, month)}${Sched.legend(s)}`;
+  }
+  function drawSched(sid) {
+    const hq = isAdm(), m = schMeta(sid, SC.ym), s = SC.cur[sid + '|' + SC.ym], U = SC.up, y = window.scrollY, sx = (document.querySelector('.sch-wrap.month') || {}).scrollLeft || 0;
+    const month = (SC.view || (innerWidth >= 1000 ? 'month' : 'week')) === 'month', ready = s && m && s.at === m.at && (s.rows || []).length;
+    const pick = (t, pri) => `<label class="btn${pri ? ' pri' : ' sm'} file-btn">${t}<input type="file" id="schFile" accept=".xlsx" hidden></label>`;
+    $app.innerHTML = bar(U ? '올리기 전 확인' : '인사행정', storeName(sid), hq ? '#/sched' : '#/') + `<main class="page${month ? ' wide' : ''}">${hq || U ? '' : hrSeg('sched')}<div id="schBody">${U ? schUpHtml(U) : schNav() + (m ? `
+      <div class="sum"><span><b>${Sched.mdLong(m.from)} ~ ${Sched.mdLong(Sched.addDays(m.from, m.n - 1))}</b><small class="mute"> · ${m.count}명</small></span><span class="sp"></span>${pick('다시 올리기')}</div>
+      ${ready ? schView(s) : '<div class="loading">스케줄 불러오는 중…</div>'}
+      <p class="hint">${esc(m.at)} ${esc(m.by)} 올림${isHq() ? ` · <button class="lnk" data-act="schDel" data-id="${esc(sid)}">이 달 스케줄 지우기</button>` : ''}</p>` : `
+      <section class="sheet sch-none"><b>${esc(Sched.ymText(SC.ym))} 스케줄이 없습니다</b><p>본사에서 보낸 「이정 표준 근무스케줄표」 엑셀에 적은 뒤 그 파일을 올려 주세요.</p>${pick('스케줄 엑셀 올리기', true)}</section>`)}</div></main>`;
+    const f = document.getElementById('schFile'); if (f) f.onchange = () => { const x = f.files[0]; f.value = ''; if (x) schPick(sid, x); };
+    const n = document.getElementById('scYm'); if (n) n.onchange = () => { try { U.p = Sched.parse(U.all[U.no].x, n.value); SC.week = -1; } catch (e) { toast(e.message, true); } drawSched(sid); };
+    const g = document.getElementById('scSheet'); if (g) g.onchange = () => { U.no = +g.value; U.p = U.all[U.no].p; SC.week = -1; drawSched(sid); };
+    const b = document.getElementById('scGo'); if (b) b.onclick = () => schSend(sid, b);
+    const w = document.querySelector('.sch-wrap.month'); if (w) { const t = w.querySelector('th.now'); w.scrollLeft = sx || (t ? Math.max(0, t.offsetLeft - 160) : 0); }
+    window.scrollTo(0, y);
+  }
+  async function schPick(sid, file) {
+    try {
+      if (!/\.xlsx$/i.test(file.name)) throw new Error('엑셀 파일(.xlsx)만 올릴 수 있습니다. 사진이나 옛 엑셀(.xls)은 읽지 못합니다.');
+      if (file.size > 8e6) throw new Error('파일이 너무 큽니다. 근무스케줄표만 든 파일로 올려 주세요.');
+      const all = await Sched.readFile(await file.arrayBuffer());
+      // 보고 있던 달의 시트가 있으면 그것, 없으면 가장 늦은 달
+      let no = all.findIndex(a => a.p.ym === SC.ym); if (no < 0) no = all.reduce((b, a, i) => a.p.ym > all[b].p.ym ? i : b, 0);
+      SC.up = { sid, name: file.name, all, no, p: all[no].p }; SC.week = -1; drawSched(sid); window.scrollTo(0, 0);
+    } catch (e) { toast(e.message, true); }
+  }
+  function schUpHtml(U) {
+    const p = U.p, old = schMeta(U.sid, p.ym), nm = storeName(U.sid), other = Sched.otherStore(p.store, nm) || Sched.otherStore(U.name.replace(/\.xlsx$/i, ''), nm);
+    const yms = [...new Set([p.ym, p.found, ...[-2, -1, 0, 1, 2].map(n => Sched.addYm(todayKST().slice(0, 7), n))].filter(Boolean))].sort(), warn = p.warn.slice();
+    if (other) warn.unshift(`파일에는 다른 매장(「${other}」)으로 적혀 있습니다. ${nm} 스케줄이 맞는지 확인해 주세요.`);
+    return `<section class="sheet form sch-up"><div class="kv"><div><span>파일</span>${esc(U.name)}</div><div><span>기간</span>${Sched.mdLong(p.from)} ~ ${Sched.mdLong(Sched.addDays(p.from, p.n - 1))}</div><div><span>인원</span>${Sched.sections(p).map(g => `${esc(g.s)} ${g.rows.length}명`).join(' · ')}</div></div>
+      ${U.all.length > 1 ? `<label class="fl">시트<select id="scSheet">${U.all.map((a, i) => `<option value="${i}"${i === U.no ? ' selected' : ''}>${esc(a.x.sheet)}</option>`).join('')}</select></label>` : ''}
+      <label class="fl">몇 월 스케줄<select id="scYm">${yms.map(v => `<option value="${v}"${v === p.ym ? ' selected' : ''}>${esc(Sched.ymText(v))}</option>`).join('')}</select></label>
+      ${warn.map(w => `<p class="note">${esc(w)}</p>`).join('')}${old ? `<p class="note gold">${esc(Sched.ymText(p.ym))} 스케줄이 이미 있습니다. 올리면 새 파일 내용으로 바뀝니다.</p>` : ''}
+      <label class="fl">올리는 사람<input id="scBy" value="${esc(U.by == null ? byName() : U.by)}" maxlength="20" autocomplete="off"></label>
+      <div class="sch-btns"><button class="btn" data-act="schCancel">취소</button><button class="btn pri" id="scGo">${esc(nm)} ${+p.ym.slice(5)}월로 올리기</button></div></section>
+      ${schView(p)}`;
+  }
+  async function schSend(sid, b) {
+    const U = SC.up, by = needBy(document.getElementById('scBy')); if (!by) return;
+    const t = b.textContent; b.disabled = true; b.textContent = '올리는 중…'; U.busy = true;
+    try {
+      const p = U.p, o = await api('schedPut', { storeId: sid, by, sched: { ym: p.ym, from: p.from, n: p.n, rows: p.rows } });
+      SC.list = (SC.list || []).filter(m => !(m.storeId === sid && m.ym === p.ym)).concat([o.saved]); delete SC.cur[sid + '|' + p.ym]; SC.up = null; SC.ym = p.ym; SC.week = -1;
+      toast(`${Sched.ymText(p.ym)} 스케줄을 ${o.replaced ? '바꿨습니다' : '올렸습니다'}.`); if (route().p === 'sched') renderSched(isAdm() ? sid : '');
+    } catch (e) { U.busy = false; toast(e.message, true); b.disabled = false; b.textContent = t; }
+  }
+
   function byName() { return LS.get('group.by') || ''; }
   function needBy(el) { const v = (el && el.value || '').trim(); if (!v) { toast('등록하는 사람 이름을 넣어 주세요.'); el && el.focus(); return null; } LS.set('group.by', v); return v; }
 
@@ -299,7 +389,7 @@
   }
 
   async function renderPerson(pid, fresh) {
-    const hq = isHq();
+    const hq = isAdm();
     if (!S.people || !S.people.find(p => p.id === pid)) { $app.innerHTML = bar('직원', '', '#/people') + '<main class="page"><div class="loading">불러오는 중…</div></main>'; try { await loadPeople(true); fresh = true; } catch (e) { toast(e.message); return; } }
     const p = (S.people || []).find(x => x.id === pid); if (!p) { $app.innerHTML = bar('직원', '', '#/people') + '<main class="page"><p class="empty">직원을 찾을 수 없습니다.</p></main>'; return; }
     const c = certInfo(p.cert), open = (S.reqs || []).filter(r => r.pid === pid && r.state === '대기');
@@ -333,7 +423,7 @@
       </form>` : ''}
       ${hq ? `<h2 class="h2">본사 고치기</h2><form class="sheet form" id="editForm">
         <label class="fl">이름<input id="eName" value="${esc(p.name)}" maxlength="20"></label>
-        <label class="fl">매장<select id="eStore">${S.stores.filter(s => s.id !== 'HQ' && s.id !== 'ops').map(s => `<option value="${esc(s.id)}"${s.id === p.storeId ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+        <label class="fl">매장<select id="eStore">${S.stores.filter(s => !notStore(s.id)).map(s => `<option value="${esc(s.id)}"${s.id === p.storeId ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
         <label class="fl">직무<select id="eJob">${JOBS.map(j => `<option${j === p.job ? ' selected' : ''}>${esc(j)}</option>`).join('')}</select></label>
         <label class="fl">근무조<select id="eShift">${SHIFTS.map(j => `<option${j === p.shift ? ' selected' : ''}>${esc(j)}</option>`).join('')}</select></label>
         <label class="fl">입사일<input type="date" id="eJoin" value="${esc(p.join)}"></label>
@@ -388,9 +478,9 @@
   }
 
   async function renderJoin() {
-    const hq = isHq();
+    const hq = isAdm();
     $app.innerHTML = bar('입사 등록', hq ? '본사가 넣으면 바로 재직' : '본사 확인 뒤 재직', '#/people') + `<main class="page"><form class="sheet form" id="joinForm">
-      ${hq ? `<label class="fl">매장<select id="jStore" required><option value="">매장을 고르세요</option>${S.stores.filter(s => s.id !== 'HQ' && s.id !== 'ops').map(s => `<option value="${esc(s.id)}"${S.pstore === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>` : ''}
+      ${hq ? `<label class="fl">매장<select id="jStore" required><option value="">매장을 고르세요</option>${S.stores.filter(s => !notStore(s.id)).map(s => `<option value="${esc(s.id)}"${S.pstore === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>` : ''}
       <label class="fl">이름<input id="jName" maxlength="20" required autocomplete="off"></label>
       <label class="fl">직무<select id="jJob" required><option value="">고르세요</option>${JOBS.map(j => `<option>${esc(j)}</option>`).join('')}</select></label>
       <label class="fl">근무조<select id="jShift" required><option value="">고르세요</option>${SHIFTS.map(j => `<option>${esc(j)}</option>`).join('')}</select></label>
@@ -403,14 +493,14 @@
       <label class="fl" id="jDueL" hidden>발급예정일 <small>(접수증에 적힌 날짜)</small><input type="date" id="jDue"></label>
       <label class="chk"><input type="checkbox" id="jForeign"> 외국인 직원(보건증 이름이 영문 등으로 달라도 저장 · 검진일은 확인)</label>
       ${hq ? '<label class="chk"><input type="checkbox" id="jForce"> 글자 확인 없이 저장(본사가 사진을 직접 봄)</label>' : ''}
-      <h3 class="sub">급여</h3>
-      <div id="jPay"><p class="loading">급여 칸 준비 중…</p></div>
+      <h3 class="sub"${isHr() ? ' hidden' : ''}>급여</h3>
+      <div id="jPay"${isHr() ? ' hidden' : ''}><p class="loading">급여 칸 준비 중…</p></div>
       <label class="fl">등록하는 사람<input id="jBy" value="${esc(byName())}" maxlength="20" required></label>
       <p class="hint">주민번호·계좌·연락처는 넣지 않습니다.</p>
       <button class="btn pri" type="submit">입사 등록</button></form></main>`;
     // 급여 칸: 급여(관리자) 비밀번호가 있는 매장만. 없으면 본사가 넣음
     let payOn = false;
-    salApi('status').then(st => {
+    if (isHr()) document.getElementById('jPay').innerHTML = ''; else salApi('status').then(st => {
       const box = document.getElementById('jPay'); if (!box) return;
       payOn = !!st.hasPw;
       box.innerHTML = payOn ? payFields('j', null) + `<label class="fl">관리자(급여) 비밀번호 <small>${hq ? '본사 급여 비밀번호' : '이 매장 급여 비밀번호'}</small><input id="jApw" type="password" autocomplete="off" required></label>`
@@ -696,8 +786,8 @@
         <tr><th>합계</th><td colspan="4">${rows.length}명</td><td class="n">${won(sum('w'))}</td><td class="n">${won(sum('m'))}</td><td class="n">${won(sum('y'))}</td>${ed ? '<td></td>' : ''}</tr>
         <tr><th>현재 인원</th><td colspan="${7 + ed}">종일 ${by('종일')} · 반일 ${by('반일')} · 오전 ${by('오전')} · 오후 ${by('오후')} · 총 ${rows.length}</td></tr>
         <tr><th>홀 / 주방</th><td colspan="${7 + ed}">홀 ${hall.length}명 · 월 ${won(hall.reduce((t, r) => t + (+r.m || 0), 0))} / 주방 ${kit.length}명 · 월 ${won(kit.reduce((t, r) => t + (+r.m || 0), 0))}</td></tr>
-        ${gone.length ? `<tr class="gone"><th>퇴사 제외</th><td colspan="${7 + ed}">${gone.map(r => esc(r.name) + ' <small>' + esc(r.job) + '</small>').join(', ')} — 인원현황에서 퇴사로 확인돼 합계에서 뺐습니다.</td></tr>` : ''}
-        ${ed && SAL.leftErr ? `<tr><th>알림</th><td colspan="${7 + ed}" class="err">인원현황을 읽지 못해 퇴사자가 빠지지 않았을 수 있습니다.</td></tr>` : ''}
+        ${gone.length ? `<tr class="gone"><th>퇴사 제외</th><td colspan="${7 + ed}">${gone.map(r => esc(r.name) + ' <small>' + esc(r.job) + '</small>').join(', ')} — 인사행정에서 퇴사로 확인돼 합계에서 뺐습니다.</td></tr>` : ''}
+        ${ed && SAL.leftErr ? `<tr><th>알림</th><td colspan="${7 + ed}" class="err">인사행정을 읽지 못해 퇴사자가 빠지지 않았을 수 있습니다.</td></tr>` : ''}
         ${ed ? `<tr class="cmp"><th>비교</th><td colspan="${7 + ed}">${cmpLine(d)}</td></tr>` : ''}
       </tfoot></table>`;
   }
@@ -772,7 +862,7 @@
       </tfoot></table>`;
   }
   async function printPeople() {
-    if (!isHq()) return;
+    if (!isAdm()) return;
     let all = S.people;
     if (S.pstore) { try { all = (await api('people', { storeId: S.pstore })).people; } catch (e) { return toast(e.message, true); } }
     const live = (all || []).filter(p => p.state !== '퇴사' && !/^corp-/.test(p.storeId));
@@ -822,7 +912,7 @@
     const el = document.getElementById('hqPanel'); if (!el) return;
     if (kind === 'upload') {
       el.innerHTML = `<section class="sheet form"><h2 class="h2 top">급여 엑셀 올리기</h2>
-        <p class="hint">「매장별직급별급여현황」 엑셀을 고르면 이 화면 안에서 읽고, 급여는 매장별로 잠가서 올립니다. 이름·직무·근무조·입사일은 인원현황에도 반영됩니다.</p>
+        <p class="hint">「매장별직급별급여현황」 엑셀을 고르면 이 화면 안에서 읽고, 급여는 매장별로 잠가서 올립니다. 이름·직무·근무조·입사일은 인사행정에도 반영됩니다.</p>
         <p class="err" id="upWarn"></p>
         <input type="file" id="upFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><div id="upOut"></div></section>`;
       salApi('status').then(st => { const w = document.getElementById('upWarn'); if (w && st.edits) w.textContent = `엑셀을 올린 뒤 화면에서 바꾼 급여(입사·수정)가 ${st.edits}건 있습니다. 다시 올리면 엑셀 내용으로 바뀌니, 엑셀에도 반영됐는지 먼저 확인해 주세요.`; }).catch(() => {});
@@ -834,7 +924,7 @@
       el.innerHTML = `<section class="sheet form"><h2 class="h2 top">급여 비밀번호 관리</h2>
         <p class="hint">매장 급여 비밀번호는 그 매장 급여만 엽니다. 매장 로그인 비밀번호·본사 급여 비밀번호와 다르게, 6자 이상으로 정해 주세요. 바꾸면 예전 비밀번호는 바로 못 씁니다.</p>
         <table class="mini"><thead><tr><th>대상</th><th>정한 때</th><th></th></tr></thead><tbody>
-        ${['HQ'].concat(S.stores.filter(s => s.id !== 'HQ' && (s.login !== false || s.id === 'ops')).map(s => s.id)).map(id => `<tr><td>${esc(storeName(id))}</td><td>${esc(set[id] || '없음')}</td><td>${id === 'HQ' || SAL.keys[id] ? `<button class="btn sm" data-act="setPw" data-id="${esc(id)}">${set[id] ? '바꾸기' : '정하기'}</button>` : '<small class="mute">급여 올린 뒤</small>'}</td></tr>`).join('')}
+        ${['HQ'].concat(S.stores.filter(s => s.id !== 'HQ' && s.id !== 'hr' && (s.login !== false || s.id === 'ops')).map(s => s.id)).map(id => `<tr><td>${esc(storeName(id))}</td><td>${esc(set[id] || '없음')}</td><td>${id === 'HQ' || SAL.keys[id] ? `<button class="btn sm" data-act="setPw" data-id="${esc(id)}">${set[id] ? '바꾸기' : '정하기'}</button>` : '<small class="mute">급여 올린 뒤</small>'}</td></tr>`).join('')}
         </tbody></table><div id="pwBox"></div></section>`;
     }
     if (kind === 'salLog') {
@@ -880,13 +970,13 @@
       out.innerHTML = `<div class="up-sum"><p><b>${esc(file.name)}</b> · 시트 「${esc(x.sheet)}」 · 기준 ${esc(pr.dataDate || '-')}</p>
         <p>${stores.length}곳 · ${rows.length}명 읽음${pr.warn.length ? ` · <span class="err">확인할 것 ${pr.warn.length}건</span>` : ''}</p>
         <table class="mini"><thead><tr><th>매장</th><th>인원</th></tr></thead><tbody>${stores.map(id => `<tr><td>${esc(storeName(id))}</td><td>${pr.stores[id].rows.length}</td></tr>`).join('')}</tbody></table>
-        <h3>인원현황에 반영될 것</h3><p>새로 들어옴 <b>${pv.add}</b> · 바뀜 <b>${pv.change}</b> · 그대로 <b>${pv.same}</b> · 엑셀에 없음 <b>${pv.gone}</b> <small>(엑셀에 없는 사람은 지우지 않고 표시만)</small></p>
+        <h3>인사행정에 반영될 것</h3><p>새로 들어옴 <b>${pv.add}</b> · 바뀜 <b>${pv.change}</b> · 그대로 <b>${pv.same}</b> · 엑셀에 없음 <b>${pv.gone}</b> <small>(엑셀에 없는 사람은 지우지 않고 표시만)</small></p>
         ${pv.addList.length ? `<details><summary>새로 들어옴 ${pv.add}명</summary><p>${pv.addList.map(a => esc(storeName(a.storeId) + ' ' + a.name)).join(', ')}</p></details>` : ''}
         ${pv.changeList.length ? `<details><summary>바뀜 ${pv.change}명</summary><p>${pv.changeList.map(c => esc(storeName(c.storeId) + ' ' + c.name + ': ' + c.diff.map(d => d[0] + ' ' + (d[1] || '-') + '→' + (d[2] || '-')).join(', '))).join('<br>')}</p></details>` : ''}
         ${pv.goneList.length ? `<details><summary>엑셀에 없음 ${pv.gone}명</summary><p>${pv.goneList.map(g => esc(storeName(g.storeId) + ' ' + g.name)).join(', ')}</p></details>` : ''}
         ${pr.warn.length ? `<details open><summary>확인할 것</summary><p>${pr.warn.map(esc).join('<br>')}</p></details>` : ''}
         <label class="fl">올리는 사람<input id="upBy" value="${esc(byName())}" maxlength="20" required></label>
-        ${older ? `<p class="err">이 엑셀(${esc(ymLabel(ny))})은 지금 올라가 있는 급여(${esc(ymLabel(cy))})보다 이전 달입니다. 비교만 할 거면 「전월 비교용으로만 넣기」를 누르세요 — 지금 급여·인원현황은 그대로 둡니다.</p>
+        ${older ? `<p class="err">이 엑셀(${esc(ymLabel(ny))})은 지금 올라가 있는 급여(${esc(ymLabel(cy))})보다 이전 달입니다. 비교만 할 거면 「전월 비교용으로만 넣기」를 누르세요 — 지금 급여·인사행정은 그대로 둡니다.</p>
         <button class="btn pri" data-act="upPrev">전월 비교용으로만 넣기</button> <button class="btn" data-act="upGo">이 엑셀로 급여 바꾸기</button>` : '<button class="btn pri" data-act="upGo">이대로 올리기</button>'}</div>`;
     } catch (e) { out.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
   }
@@ -913,7 +1003,7 @@
       for (const id in pay) SAL.data[id] = await Lock.decJSON(SAL.keys[id], pay[id]);
       SAL.at = r.at; SAL.payAt = { ops: r.at }; for (const id in pay) SAL.payAt[id] = r.at; SAL.payN = Object.keys(pay).length; SAL.ops = Object.assign({ at: r.at }, opsSum); UP = null; S.people = null;
       await loadLeft(); matchPids(); await publishFeeds();
-      toast(`급여 ${Object.keys(pay).length}곳을 올리고 인원현황에 반영했습니다.`, true); renderPayHq();
+      toast(`급여 ${Object.keys(pay).length}곳을 올리고 인사행정에 반영했습니다.`, true); renderPayHq();
     } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = '이대로 올리기'; }
   }
   // 지난달 엑셀을 전월 비교용으로만: 지금 급여는 그대로 두고 매장마다 그 엑셀 합계를 「전월」로 붙여 다시 잠가 올림(원본·인원현황·올린 때는 안 바뀜)
@@ -950,6 +1040,13 @@
     const b = e.target.closest('[data-act]'); if (!b) return;
     const a = b.dataset.act;
     if (a === 'logout') { if (confirm('로그아웃할까요? 월말 실사·점검 앱도 함께 로그아웃됩니다.')) logout(); }
+    else if (a === 'schYm') { SC.ym = Sched.addYm(SC.ym, +b.dataset.v); SC.week = -1; renderSched(route().a); }
+    else if (a === 'schView' || a === 'schWeek') { if (a === 'schView') SC.view = b.dataset.v; else SC.week = +b.dataset.v; const i = document.getElementById('scBy'); if (SC.up && i) SC.up.by = i.value; drawSched(isAdm() ? route().a : S.ses.storeId); }
+    else if (a === 'schCancel') { if (SC.up && !SC.up.busy) { SC.up = null; SC.week = -1; renderSched(route().a); } }
+    else if (a === 'schDel') {
+      const id = b.dataset.id, ym = SC.ym; if (!confirm(`${storeName(id)} ${Sched.ymText(ym)} 스케줄을 지울까요?\n지우면 되돌릴 수 없고 매장이 다시 올려야 합니다.`)) return;
+      b.disabled = true; try { await api('schedDel', { storeId: id, ym }); SC.list = SC.list.filter(m => !(m.storeId === id && m.ym === ym)); delete SC.cur[id + '|' + ym]; toast('지웠습니다.'); renderSched(route().a); } catch (err) { toast(err.message, true); b.disabled = false; }
+    }
     else if (a === 'tab') { S.showLeft = b.dataset.v === '1'; renderPeople(); }
     else if (a === 'ok' || a === 'no') {
       const by = byName() || prompt('확인하는 사람 이름'); if (!by) return; LS.set('group.by', by);
@@ -986,7 +1083,7 @@
       if (v && v !== MYVER) { NEWVER = v; verBar(); }
     } catch (e) {}
   }
-  const verBusy = () => SAL.open || route().p === 'go' || route().p === 'join' || !!document.querySelector('input:focus, textarea:focus, select:focus, #payEditBox form');
+  const verBusy = () => SAL.open || route().p === 'go' || route().p === 'join' || !!SC.up || !!document.querySelector('input:focus, textarea:focus, select:focus, #payEditBox form');
   function verGo() { location.replace(location.pathname + '?r=' + encodeURIComponent(NEWVER) + location.hash); }
   function verBar() {
     if (!NEWVER) return;

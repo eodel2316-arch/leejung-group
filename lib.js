@@ -73,7 +73,7 @@
   const colNum = s => { let n = 0; for (const ch of s) n = n * 26 + ch.charCodeAt(0) - 64; return n; };
   const colName = n => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
   const unesc = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, d) => String.fromCharCode(+d)).replace(/&amp;/g, '&');
-  async function readXlsx(buf) {
+  async function readXlsx(buf, no) {  // no: 몇 번째 시트(없으면 첫 시트)
     const z = await unzip(buf);
     const wb = await z.text('xl/workbook.xml'); if (!wb) throw new Error('엑셀 파일(.xlsx)이 아닙니다.');
     const sheets = [...wb.matchAll(/<sheet\b[^>]*name="([^"]*)"[^>]*r:id="([^"]*)"/g)].map(m => ({ name: unesc(m[1]), rid: m[2] }));
@@ -81,8 +81,8 @@
     const target = rid => { const m = new RegExp('<Relationship\\b[^>]*Id="' + rid + '"[^>]*Target="([^"]*)"').exec(rels) || new RegExp('<Relationship\\b[^>]*Target="([^"]*)"[^>]*Id="' + rid + '"').exec(rels); return m ? 'xl/' + m[1].replace(/^\/?xl\//, '').replace(/^\//, '') : null; };
     const sst = []; const ss = await z.text('xl/sharedStrings.xml');
     if (ss) for (const m of ss.matchAll(/<si>([\s\S]*?)<\/si>/g)) sst.push(unesc([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map(x => x[1]).join('')));
-    const first = sheets[0]; const path = target(first.rid) || 'xl/worksheets/sheet1.xml';
-    const xml = await z.text(path); if (!xml) throw new Error('엑셀의 첫 시트를 읽지 못했습니다.');
+    const first = sheets[no || 0]; if (!first) throw new Error('엑셀에 시트가 없습니다.'); const path = target(first.rid) || 'xl/worksheets/sheet' + ((no || 0) + 1) + '.xml';
+    const xml = await z.text(path); if (!xml) throw new Error('엑셀 시트를 읽지 못했습니다.');
     const cells = {}; let maxR = 0, maxC = 0;
     for (const m of xml.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
       const at = m[1], ref = /r="([A-Z]+)(\d+)"/.exec(at); if (!ref) continue;

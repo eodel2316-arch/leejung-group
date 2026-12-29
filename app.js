@@ -205,6 +205,7 @@
     if (r.p === 'p') return renderPerson(r.a);
     if (r.p === 'join') return renderJoin();
     if (r.p === 'pay') return renderPay();
+    if (r.p === 'acct' && isHq()) return renderAcct();
     return renderHome();
   }
 
@@ -258,12 +259,47 @@
           <a class="tile" href="#/people"><b>인사행정</b><small>직원 · 보건증 · 근무 스케줄</small></a>
           <a class="tile lock" href="#/pay"><b>급여</b><small>급여 비밀번호 필요</small></a>
         </nav>`}
+        ${isHq() ? '<a class="acct-link" href="#/acct">인사팀 · 운영팀 로그인 비밀번호 정하기</a>' : ''}
         ${isHr() ? '' : `<div id="sales">${h ? SalesBoard.html(h.sales, { myKey: me && me.salesKey }) : '<div class="loading">불러오는 중…</div>'}</div>`}
       </main>`;
       if (h && !isHr()) SalesBoard.draw(document.getElementById('sales'), h.sales, { myKey: me && me.salesKey });
     };
     draw();
     try { S.home = await api('home'); if (isHq()) setTodo(S.home.pending); if (route().p === 'home' && S.ses) draw(); } catch (e) { if (S.ses) { const el = document.getElementById('sales'); if (el) el.innerHTML = `<p class="err">${esc(e.message)}</p>`; else toast(e.message, true); } }
+  }
+
+  // ---------- 계정 비밀번호(12-29 과장님): 본사가 인사팀·운영팀 로그인 비밀번호를 정함 → 정하면 바로 로그인 목록에 나옴 ----------
+  const ACCT_T = { hr: '인사행정과 전 매장 급여 보기', ops: '매출과 매장별 급여 합계' };
+  async function renderAcct(pick, msg) {
+    const here = () => S.ses && route().p === 'acct';
+    $app.innerHTML = bar('계정 비밀번호', '로그인할 때 쓰는 비밀번호', '#/') + '<main class="page"><div class="loading">불러오는 중…</div></main>';
+    let o; try { o = await api('acctList'); } catch (e) { if (here()) $app.querySelector('.page').innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+    if (!here()) return;
+    const cur = o.list.find(x => x.id === pick);
+    $app.querySelector('.page').innerHTML = `${msg ? `<p class="note gold" role="status">${esc(msg)}</p>` : ''}
+      <div class="sheet list">${o.list.map(x => `<div class="row acct"><div class="r-main"><b>${esc(x.name)}</b><small>${esc(ACCT_T[x.id] || '')}</small><small class="${x.set ? '' : 'err'}">${x.set ? '로그인 비밀번호 있음' + (x.at ? ' · ' + esc(x.at.slice(0, 16)) + ' ' + esc(x.by) : '') : '로그인 비밀번호 없음 — 로그인 목록에 안 나옴'}</small></div><button class="btn sm${x.set ? '' : ' pri'}" data-act="acctPick" data-id="${esc(x.id)}">${x.set ? '바꾸기' : '정하기'}</button></div>`).join('')}</div>
+      ${cur ? `<form class="sheet form" id="acF"><h2 class="h2 top">${esc(cur.name)} 로그인 비밀번호</h2>
+        <label class="fl">새 비밀번호 <small>숫자 6~12자리</small><input id="ac1" type="password" inputmode="numeric" autocomplete="new-password" maxlength="12" required></label>
+        <label class="fl">한 번 더<input id="ac2" type="password" inputmode="numeric" autocomplete="new-password" maxlength="12" required></label>
+        <label class="fl">정하는 사람<input id="acBy" value="${esc(byName())}" maxlength="20" required></label>
+        <label class="fl">본사 로그인 비밀번호 <small>확인용</small><input id="acHq" type="password" inputmode="numeric" autocomplete="off" required></label>
+        ${cur.set ? '<p class="hint">바꾸면 이 계정으로 로그인해 둔 기기는 모두 다시 로그인해야 합니다.</p>' : ''}
+        <button class="btn pri" type="submit">저장</button></form>` : ''}
+      <p class="hint">급여를 열 때 쓰는 비밀번호는 따로입니다. <a class="lk" href="#/pay">급여</a>의 「급여 비밀번호 관리」에서 정합니다.</p>`;
+    const f = document.getElementById('acF'); if (!f) return;
+    f.scrollIntoView({ block: 'nearest' });
+    f.onsubmit = async e => {
+      e.preventDefault(); const v = id => document.getElementById(id).value, by = needBy(document.getElementById('acBy')); if (!by) return;
+      if (!/^[1-9]\d{5,11}$/.test(v('ac1'))) return toast('숫자 6~12자리로 정해 주세요(0으로 시작하지 않게).');
+      if (v('ac1') !== v('ac2')) return toast('두 번 넣은 비밀번호가 다릅니다.');
+      const btn = f.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = '저장 중…';
+      try {
+        const r = await api('setLoginPw', { target: cur.id, pw: v('ac1'), hqPw: v('acHq'), by });
+        if (r.stores) { S.stores = named(r.stores); LS.set('group.stores', r.stores); }
+        document.getElementById('toast').hidden = true;  // 앞서 틀렸을 때 뜬 안내가 저장 안내와 같이 보이지 않게
+        if (here()) renderAcct('', `${cur.name} 로그인 비밀번호를 저장했습니다. 이제 로그인 화면의 매장 목록에서 「${cur.name}」을 고를 수 있습니다.`);
+      } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = '저장'; }
+    };
   }
 
   // ---------- 인사행정(12-29 과장님: 「인원현황」 이름을 바꿈) — 직원 ----------
@@ -963,6 +999,7 @@
       let st = {}; try { st = await salApi('status'); } catch (e) { return; }
       const set = {}; (st.pwSet || []).forEach(x => set[x.target] = x.at);
       el.innerHTML = `<section class="sheet form"><h2 class="h2 top">급여 비밀번호 관리</h2>
+        <p class="note">여기는 급여를 열 때 쓰는 비밀번호입니다. 인사팀·운영팀이 로그인할 때 쓰는 비밀번호는 <a class="lk" href="#/acct">계정 비밀번호</a>에서 정합니다.</p>
         <p class="hint">매장 급여 비밀번호는 그 매장 급여만 엽니다. 운영팀은 매장별 합계만, 인사팀은 전 매장 급여를 보기만 합니다. 매장 로그인 비밀번호·본사 급여 비밀번호와 다르게, 6자 이상으로 정해 주세요. 바꾸면 예전 비밀번호는 바로 못 씁니다.</p>
         <table class="mini"><thead><tr><th>대상</th><th>정한 때</th><th></th></tr></thead><tbody>
         ${['HQ'].concat(S.stores.filter(s => s.id !== 'HQ' && (s.login !== false || s.id === 'ops' || s.id === 'hr')).map(s => s.id)).map(id => `<tr><td>${esc(storeName(id))}</td><td>${esc(set[id] || '없음')}</td><td>${id === 'HQ' || SAL.keys[id] ? `<button class="btn sm" data-act="setPw" data-id="${esc(id)}">${set[id] ? '바꾸기' : '정하기'}</button>` : '<small class="mute">급여 올린 뒤</small>'}</td></tr>`).join('')}
@@ -1089,6 +1126,7 @@
       b.disabled = true; try { await api('schedDel', { storeId: id, ym }); SC.list = SC.list.filter(m => !(m.storeId === id && m.ym === ym)); delete SC.cur[id + '|' + ym]; toast('지웠습니다.'); renderSched(route().a); } catch (err) { toast(err.message, true); b.disabled = false; }
     }
     else if (a === 'bell') goPend();
+    else if (a === 'acctPick') renderAcct(b.dataset.id);
     else if (a === 'tab') { S.showLeft = b.dataset.v === '1'; renderPeople(); }
     else if (a === 'ok' || a === 'no') {
       const by = byName() || prompt('확인하는 사람 이름'); if (!by) return; LS.set('group.by', by);
@@ -1125,7 +1163,7 @@
       if (v && v !== MYVER) { NEWVER = v; verBar(); }
     } catch (e) {}
   }
-  const verBusy = () => SAL.open || route().p === 'go' || route().p === 'join' || !!SC.up || !!document.querySelector('input:focus, textarea:focus, select:focus, #payEditBox form');
+  const verBusy = () => SAL.open || route().p === 'go' || route().p === 'join' || route().p === 'acct' || !!SC.up || !!document.querySelector('input:focus, textarea:focus, select:focus, #payEditBox form');
   function verGo() { location.replace(location.pathname + '?r=' + encodeURIComponent(NEWVER) + location.hash); }
   function verBar() {
     if (!NEWVER) return;

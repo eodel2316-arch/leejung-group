@@ -366,3 +366,7 @@ table.sch { border-collapse: separate; border-spacing: 0; width: 100%; table-lay
 .bar-bell i{position:absolute;top:-3px;right:-5px;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:#D92D20;color:#fff;font-size:12px;font-weight:700;line-height:19px;font-family:inherit;font-style:normal;text-align:center;box-shadow:0 0 0 2px var(--forest)}
 .bar-bell:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .pend{scroll-margin-top:72px}.pend.hit{outline:2px solid var(--gold)}
+/* 계정 비밀번호(12-29) */
+.acct-link{display:flex;align-items:center;min-height:44px;margin:10px 0 0;padding:0 4px;color:var(--forest-2);font-size:14px;text-decoration:underline;text-underline-offset:3px}
+a.lk{color:var(--forest-2);font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.row.acct{cursor:default}.row.acct small{display:block}.row.acct .btn{flex:none}

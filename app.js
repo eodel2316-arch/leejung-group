@@ -14,6 +14,8 @@
   // ---------- 상태 ----------
   const S = { ses: null, stores: CFG.STORES.map(s => ({ id: s[0], name: s[1], login: true })), home: null, people: null, reqs: null, pstore: '', showLeft: false, busy: false };
   const SAL = { open: false }; // 급여: 화면 기억에만(저장하지 않음)
+  // 저장소 목록을 쓰되 매장 이름은 화면 설정(CFG.STORES)에 적힌 것으로 보여 줌
+  const named = l => l.map(s => { const c = CFG.STORES.find(x => x[0] === s.id); return c ? Object.assign({}, s, { name: c[1] }) : s; });
   const storeName = id => { if (id === 'HQ') return '본사'; const s = S.stores.find(x => x.id === id); return s ? s.name : id; };
   const isHq = () => S.ses && S.ses.role === 'hq';
   const isOps = () => S.ses && S.ses.role === 'ops';  // 운영팀(12-14): 매출판 + 급여 「매장별 합계」만
@@ -202,7 +204,7 @@
         <button id="lgBtn" class="btn pri" type="submit">들어가기</button>
       </form>
       <p class="hint">같은 비밀번호로 월말 실사·점검 앱에도 함께 들어갑니다.</p></div>`;
-    if (!S.listAsked) { S.listAsked = true; G.call(CFG.API_URL, { action: 'storeList' }, 20000).then(o => { if (o && o.stores) { S.stores = o.stores; LS.set('group.stores', o.stores); if (!S.ses && document.getElementById('lgStore') && !document.getElementById('lgPw').value) renderLogin(); } }).catch(() => {}); }
+    if (!S.listAsked) { S.listAsked = true; G.call(CFG.API_URL, { action: 'storeList' }, 20000).then(o => { if (o && o.stores) { S.stores = named(o.stores); LS.set('group.stores', o.stores); if (!S.ses && document.getElementById('lgStore') && !document.getElementById('lgPw').value) renderLogin(); } }).catch(() => {}); }
     document.getElementById('lgForm').onsubmit = async e => {
       e.preventDefault();
       const sid = document.getElementById('lgStore').value, pw = document.getElementById('lgPw').value, keep = document.getElementById('lgKeep').checked, er = document.getElementById('lgErr'), b = document.getElementById('lgBtn');
@@ -210,7 +212,7 @@
       b.disabled = true; b.textContent = '확인 중…'; er.textContent = '';
       try {
         const o = await G.call(CFG.API_URL, { action: 'login', storeId: sid, pw, remember: keep });
-        if (o.stores) { S.stores = o.stores; LS.set('group.stores', o.stores); }
+        if (o.stores) { S.stores = named(o.stores); LS.set('group.stores', o.stores); }
         LS.set('group.lastStore', sid); LS.set('group.remember', keep);
         saveSes({ role: o.role, storeId: o.storeId, name: o.name, token: o.token, exp: Date.now() + o.days * 864e5 - 60e3 }, keep);
         b.textContent = '실사·점검 앱 연결 중…';
@@ -228,7 +230,7 @@
     const draw = () => {
       const h = S.home, certs = h ? h.certs : [];
       const soon = certs.filter(c => c.left != null), none = certs.filter(c => c.left == null);
-      $app.innerHTML = bar(S.ses.name || storeName(S.ses.storeId), hq ? '본사 · 전 매장' : '이정 그룹') + `<main class="page">
+      $app.innerHTML = bar(CFG.STORES.some(x => x[0] === S.ses.storeId) ? storeName(S.ses.storeId) : S.ses.name || storeName(S.ses.storeId), hq ? '본사 · 전 매장' : '이정 그룹') + `<main class="page">
         ${soon.length ? `<section class="alert" aria-label="보건증 만료 임박·재등록"><h2>보건증 ${soon.some(c => c.due && c.dueLeft <= 0) ? '재등록 · ' : ''}만료 임박</h2>${soon.map(c => { const re = c.due && c.dueLeft <= 0; return `<a class="al-row${c.left < 0 || re ? ' over' : ''}" href="#/p/${encodeURIComponent(c.pid)}"><b class="dd">${re ? '재등록' : ddayTxt(c.left)}</b><span>${hq ? esc(storeName(c.storeId)) + ' · ' : ''}${esc(c.name)}</span><small>${re ? `발급예정 ${esc(c.due)} 지남 · 보건증 사진 다시 올리기` : '만료 ' + esc(c.exp)}</small></a>`; }).join('')}<p class="al-foot">새 검진일을 넣으면 사라집니다.</p></section>` : ''}
         ${none.length ? `<a class="note" href="#/people">보건증 검진일이 없는 직원 ${none.length}명 — 인원현황에서 넣어 주세요</a>` : ''}
         ${h && h.pending ? `<a class="note gold" href="#/people">${hq ? '확인 기다리는 입사·퇴사·휴직' : '본사 확인 기다리는 등록'} ${h.pending}건</a>` : ''}
@@ -999,6 +1001,6 @@
   window.__grpCheckVer = checkVer;  // 시험용
 
   S.ses = loadSes();
-  { const st = LS.get('group.stores'); if (Array.isArray(st) && st.length) S.stores = st; }
+  { const st = LS.get('group.stores'); if (Array.isArray(st) && st.length) S.stores = named(st); }
   render();
 })();

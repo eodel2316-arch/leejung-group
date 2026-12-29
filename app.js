@@ -27,7 +27,7 @@
   function loadSes() { const s = LS.get('group.session') || (function () { try { return JSON.parse(sessionStorage.getItem('group.session') || 'null'); } catch (e) { return null; } })(); return s && s.exp > Date.now() ? s : null; }
   function saveSes(s, remember) { LS.del('group.session'); try { sessionStorage.removeItem('group.session'); } catch (e) {} if (s) { if (remember === false) sessionStorage.setItem('group.session', JSON.stringify(s)); else LS.set('group.session', s); } S.ses = s; }
   function logout() {
-    closeSal(); saveSes(null);
+    closeSal(); saveSes(null); setTodo(0);
     // 같은 기기에서 다른 매장이 쓸 수 있으니 실사·점검 로그인도 함께 지움
     ['silsa.session', 'inspect.session', 'inspect.list', 'inspect.listOwner'].forEach(k => { LS.del(k); try { sessionStorage.removeItem(k); } catch (e) {} });
     S.home = S.people = S.reqs = null; location.hash = '#/'; render();
@@ -58,7 +58,19 @@
   }
 
   // ---------- 화면 틀 ----------
-  const bar = (title, sub, back) => `<header class="bar">${back ? `<a class="bar-back" href="${back}" aria-label="뒤로"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg></a>` : '<img class="bar-mark" src="icons/mark-l.png" alt="">'}<div class="bar-t"><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>${S.ses ? '<button class="bar-out" data-act="logout">로그아웃</button>' : ''}</header>`;
+  const bar = (title, sub, back) => `<header class="bar">${back ? `<a class="bar-back" href="${back}" aria-label="뒤로"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg></a>` : '<img class="bar-mark" src="icons/mark-l.png" alt="">'}<div class="bar-t"><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>${bellHtml()}${S.ses ? '<button class="bar-out" data-act="logout">로그아웃</button>' : ''}</header>`;
+  // ---------- 본사 알림(12-29 과장님): 본사가 확인해 줘야 하는 것(입사·퇴사·휴직·복직 등록)이 있으면 오른쪽 위에 건수, 누르면 확인하는 곳으로 ----------
+  const TODO = { n: 0, at: 0, seq: 0 };
+  const bellIn = () => TODO.n && isHq() ? `<button class="bar-bell" data-act="bell" aria-label="본사 확인 기다리는 등록 ${TODO.n}건 보기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7 2.5 7h-17S6 15 6 9M10 20a2.2 2.2 0 0 0 4 0"/></svg><i>${TODO.n > 99 ? '99+' : TODO.n}</i></button>` : '';
+  function bellHtml() { return `<span class="bell-w">${bellIn()}</span>`; }
+  function setTodo(n) { n = +n || 0; TODO.at = Date.now(); TODO.seq++; if (n === TODO.n) return; TODO.n = n; document.querySelectorAll('.bell-w').forEach(e => { e.innerHTML = bellIn(); }); }
+  async function todoTick(force) {
+    if (!isHq() || (!force && (document.visibilityState !== 'visible' || Date.now() - TODO.at < 20e3))) return;
+    TODO.at = Date.now(); const me = S.ses, q = ++TODO.seq;
+    try { const o = await G.call(CFG.API_URL, { action: 'todo', token: me.token }); if (S.ses === me && q === TODO.seq) setTodo(o.pending); } catch (e) {}  // 알림은 못 읽어도 화면은 그대로
+  }
+  setInterval(todoTick, 60e3); document.addEventListener('visibilitychange', () => todoTick()); window.addEventListener('hashchange', () => todoTick());
+  function goPend() { S.goPend = true; S.pstore = ''; S.showLeft = false; S.people = S.reqs = null; if (route().p === 'people') renderPeople(); else location.hash = '#/people'; }
   function route() { const h = location.hash.replace(/^#\/?/, ''); const [p, a] = h.split('/'); return { p: p || 'home', a: a ? decodeURIComponent(a) : '' }; }
   window.addEventListener('hashchange', render);
 
@@ -167,7 +179,7 @@
     }
     if (!EMB[k]) {
       const w = document.createElement('div'); w.className = 'emb'; w.hidden = true;
-      w.innerHTML = `<header class="bar"><button class="bar-back" type="button" aria-label="뒤로"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg></button><div class="bar-t"><b></b><small></small></div><span class="bar-save"></span></header><iframe class="emb-f" title="${esc(EMB_DEF[k].t)}"></iframe>`;
+      w.innerHTML = `<header class="bar"><button class="bar-back" type="button" aria-label="뒤로"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg></button><div class="bar-t"><b></b><small></small></div><span class="bar-save"></span>${bellHtml()}</header><iframe class="emb-f" title="${esc(EMB_DEF[k].t)}"></iframe>`;
       document.body.appendChild(w);
       const e = EMB[k] = { wrap: w, frame: w.querySelector('iframe'), t: w.querySelector('.bar-t b'), s: w.querySelector('.bar-t small'), r: w.querySelector('.bar-save') };
       e.t.textContent = EMB_DEF[k].t;
@@ -220,7 +232,7 @@
         const o = await G.call(CFG.API_URL, { action: 'login', storeId: sid, pw, remember: keep });
         if (o.stores) { S.stores = named(o.stores); LS.set('group.stores', o.stores); }
         LS.set('group.lastStore', sid); LS.set('group.remember', keep);
-        saveSes({ role: o.role, storeId: o.storeId, name: o.name, token: o.token, exp: Date.now() + o.days * 864e5 - 60e3 }, keep);
+        setTodo(0); saveSes({ role: o.role, storeId: o.storeId, name: o.name, token: o.token, exp: Date.now() + o.days * 864e5 - 60e3 }, keep);
         b.textContent = '실사·점검 앱 연결 중…';
         await bridgeLogin(sid, pw, keep);
         const after = S.after || '#/'; S.after = null; S.relogMsg = null;
@@ -251,7 +263,7 @@
       if (h && !isHr()) SalesBoard.draw(document.getElementById('sales'), h.sales, { myKey: me && me.salesKey });
     };
     draw();
-    try { S.home = await api('home'); if (route().p === 'home' && S.ses) draw(); } catch (e) { if (S.ses) { const el = document.getElementById('sales'); if (el) el.innerHTML = `<p class="err">${esc(e.message)}</p>`; else toast(e.message, true); } }
+    try { S.home = await api('home'); if (isHq()) setTodo(S.home.pending); if (route().p === 'home' && S.ses) draw(); } catch (e) { if (S.ses) { const el = document.getElementById('sales'); if (el) el.innerHTML = `<p class="err">${esc(e.message)}</p>`; else toast(e.message, true); } }
   }
 
   // ---------- 인사행정(12-29 과장님: 「인원현황」 이름을 바꿈) — 직원 ----------
@@ -281,14 +293,18 @@
       $app.innerHTML = bar('인사행정', hq ? (S.pstore ? storeName(S.pstore) : '전 매장') : storeName(S.ses.storeId), '#/') + `<main class="page">${hrSeg('people')}
         ${hq ? `<label class="fl inline">매장<select id="pStore"><option value="">전 매장</option>${S.stores.filter(s => !notStore(s.id)).map(s => `<option value="${esc(s.id)}"${S.pstore === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>` : ''}
         <div class="sum"><span>재직 <b>${cnt}</b>명</span>${abs ? `<span>휴직 <b>${abs}</b>명</span>` : ''}<span class="sp"></span>${hq ? '<button class="btn sm" data-act="printPeople">엑셀 양식으로 인쇄</button>' : ''}<a class="btn sm pri" href="#/join">입사 등록</a></div>
-        ${pend.length ? `<section class="sheet pend"><h2>${hq ? '확인 기다리는 등록' : '본사 확인 기다리는 등록'} <small>${pend.length}건</small></h2>${pend.map(r => `<div class="pr"><div><b>${esc(KIND[r.kind] || r.kind)}</b> ${hq ? esc(storeName(r.storeId)) + ' · ' : ''}${esc(r.kind === 'join' ? '' : pname(r.pid) + ' · ')}${esc(reqText(r))}<small>${esc(r.by)} · ${esc(r.at)}</small></div>${hq ? `<div class="pr-b"><button class="btn sm pri" data-act="ok" data-id="${esc(r.id)}">확인</button><button class="btn sm" data-act="no" data-id="${esc(r.id)}">반려</button></div>` : '<span class="badge b-wait">대기</span>'}</div>`).join('')}</section>` : ''}
+        ${pend.length ? `<section class="sheet pend${S.goPend ? ' hit' : ''}"><h2>${hq ? '확인 기다리는 등록' : '본사 확인 기다리는 등록'} <small>${pend.length}건</small></h2>${pend.map(r => `<div class="pr"><div><b>${esc(KIND[r.kind] || r.kind)}</b> ${hq ? esc(storeName(r.storeId)) + ' · ' : ''}${esc(r.kind === 'join' ? '' : pname(r.pid) + ' · ')}${esc(reqText(r))}<small>${esc(r.by)} · ${esc(r.at)}</small></div>${hq ? `<div class="pr-b"><button class="btn sm pri" data-act="ok" data-id="${esc(r.id)}">확인</button><button class="btn sm" data-act="no" data-id="${esc(r.id)}">반려</button></div>` : '<span class="badge b-wait">대기</span>'}</div>`).join('')}</section>` : ''}
         <div class="seg" role="group"><button data-act="tab" data-v="0" aria-pressed="${!S.showLeft}">재직·휴직</button><button data-act="tab" data-v="1" aria-pressed="${S.showLeft}">퇴사자</button></div>
         ${S.people ? (keys.length ? keys.map(k => `<h3 class="grp">${esc(hq && !S.pstore ? storeName(k) : k)} <small>${groups[k].length}</small></h3><div class="sheet list">${groups[k].map(p => { const c = certInfo(p.cert); return `<a class="row" href="#/p/${encodeURIComponent(p.id)}"><div class="r-main"><b>${esc(p.name)}</b>${stBadge(p)}${p.miss ? '<span class="badge b-out">엑셀에 없음</span>' : ''}<small>${esc(hq && !S.pstore ? p.job + ' · ' : '')}${esc(p.shift)} · 입사 ${esc(p.join || '-')}${p.state === '퇴사' && p.leave ? ' · 퇴사 ' + esc(p.leave) : ''}</small></div>${p.due ? `<span class="cert ${dLeft(p.due) <= 0 ? 'over' : 'soon'}">${dLeft(p.due) <= 0 ? '보건증 재등록' : '접수증 · 발급 ' + esc(p.due.slice(5))}</span>` : `<span class="cert ${c.left == null ? 'none' : c.left < 0 ? 'over' : c.left <= 30 ? 'soon' : ''}">${c.left == null ? '보건증 없음' : c.left <= 30 ? '보건증 ' + ddayTxt(c.left) : '보건증 ~' + esc(c.exp.slice(2))}</span>`}</a>`; }).join('')}</div>`).join('') : '<p class="empty">사람이 없습니다.</p>') : '<div class="loading">불러오는 중…</div>'}
       </main>`;
       const ps = document.getElementById('pStore'); if (ps) ps.onchange = async () => { S.pstore = ps.value; S.people = null; draw(); try { await loadPeople(true); draw(); } catch (e) { toast(e.message); } };
     };
     draw();
-    try { await loadPeople(true); if (route().p === 'people') draw(); } catch (e) { toast(e.message); }
+    try {
+      await loadPeople(true); if (isHq() && !S.pstore) setTodo((S.reqs || []).filter(r => r.state === '대기').length);
+      if (route().p !== 'people') return; draw();
+      if (S.goPend) { const el = document.querySelector('.pend'); S.goPend = false; if (el) el.scrollIntoView({ block: 'start' }); else toast('확인 기다리는 등록이 없습니다.'); }
+    } catch (e) { S.goPend = false; toast(e.message); }
   }
   // ---------- 근무 스케줄(12-29 과장님): 매장·달마다 표준 근무스케줄표 엑셀을 올리고 주간·한 달로 봄 ----------
   const SC = { ym: '', list: null, cur: {}, view: '', week: -1, up: null };
@@ -1072,11 +1088,12 @@
       const id = b.dataset.id, ym = SC.ym; if (!confirm(`${storeName(id)} ${Sched.ymText(ym)} 스케줄을 지울까요?\n지우면 되돌릴 수 없고 매장이 다시 올려야 합니다.`)) return;
       b.disabled = true; try { await api('schedDel', { storeId: id, ym }); SC.list = SC.list.filter(m => !(m.storeId === id && m.ym === ym)); delete SC.cur[id + '|' + ym]; toast('지웠습니다.'); renderSched(route().a); } catch (err) { toast(err.message, true); b.disabled = false; }
     }
+    else if (a === 'bell') goPend();
     else if (a === 'tab') { S.showLeft = b.dataset.v === '1'; renderPeople(); }
     else if (a === 'ok' || a === 'no') {
       const by = byName() || prompt('확인하는 사람 이름'); if (!by) return; LS.set('group.by', by);
       if (a === 'no' && !confirm('이 등록을 반려할까요?')) return;
-      b.disabled = true; try { await api('confirm', { rid: b.dataset.id, ok: a === 'ok', by }); toast(a === 'ok' ? '확인했습니다.' : '반려했습니다.'); await loadPeople(true); renderPeople(); } catch (err) { toast(err.message, true); b.disabled = false; }
+      b.disabled = true; try { await api('confirm', { rid: b.dataset.id, ok: a === 'ok', by }); toast(a === 'ok' ? '확인했습니다.' : '반려했습니다.'); await loadPeople(true); todoTick(true); renderPeople(); } catch (err) { toast(err.message, true); b.disabled = false; }
     }
     else if (a === 'photo') { const box = document.getElementById('photoBox'); box.innerHTML = '<div class="loading">사진 받는 중…</div>'; try { const o = await api('photo', { pid: route().a }); box.innerHTML = o.photo ? `<img class="cert-img" src="${esc(o.photo)}" alt="보건증 사진">` : '<p class="empty">사진 없음</p>'; } catch (err) { box.innerHTML = `<p class="err">${esc(err.message)}</p>`; } }
     else if (a === 'opsFresh') { b.disabled = true; b.textContent = '읽는 중…'; await freshen(true); if (SAL.open && route().p === 'pay') renderPayOps(); }

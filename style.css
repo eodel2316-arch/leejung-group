@@ -359,3 +359,10 @@ table.sch { border-collapse: separate; border-spacing: 0; width: 100%; table-lay
 /* 인사팀 급여 보기: 휴대폰에서 월·연봉까지 한 화면에(12-29) */
 .payview{margin-top:12px}
 @media (max-width:640px){.payview{display:block}.payview .paywrap{padding:12px 6px;margin:0 -8px 12px}.payview .yy{display:none}.payview table.pay{width:100%;min-width:0;font-size:11.5px;letter-spacing:-.04em}.payview table.pay th,.payview table.pay td{padding:7px 2px;white-space:nowrap}.payview table.pay th,.payview table.pay th.job,.payview table.pay td.nm,.payview table.pay tfoot td{white-space:normal;word-break:keep-all}.payview table.pay caption{font-size:15px}}
+/* 본사 알림(12-29): 오른쪽 위 종 + 건수 */
+.bell-w{flex:none;display:flex}.bell-w:empty{display:none}
+.bar-bell{position:relative;width:44px;height:44px;margin:-4px 0;display:grid;place-items:center;border:0;border-radius:var(--r-ctl);background:rgba(255,255,255,.08);color:#fff;cursor:pointer}
+.bar-bell svg{width:22px;height:22px}
+.bar-bell i{position:absolute;top:-3px;right:-5px;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:#D92D20;color:#fff;font-size:12px;font-weight:700;line-height:19px;font-family:inherit;font-style:normal;text-align:center;box-shadow:0 0 0 2px var(--forest)}
+.bar-bell:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.pend{scroll-margin-top:72px}.pend.hit{outline:2px solid var(--gold)}

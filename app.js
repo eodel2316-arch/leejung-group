@@ -18,7 +18,7 @@
   const named = l => l.map(s => { const c = CFG.STORES.find(x => x[0] === s.id); return c ? Object.assign({}, s, { name: c[1] }) : s; });
   const storeName = id => { if (id === 'HQ') return '본사'; const s = S.stores.find(x => x.id === id); return s ? s.name : id; };
   const isHq = () => S.ses && S.ses.role === 'hq';
-  const isHr = () => S.ses && S.ses.role === 'hr';  // 인사팀(12-29): 인사행정만(전 매장). 급여·매출·실사·점검·스케줄 지우기는 안 됨 — 저장소에서도 막음
+  const isHr = () => S.ses && S.ses.role === 'hr';  // 인사팀(12-29): 인사행정 + 급여 보기(전 매장). 급여 고치기·매출·실사·점검·스케줄 지우기는 안 됨 — 저장소에서도 막음
   const isAdm = () => isHq() || isHr();  // 인사행정에서 본사처럼 하는 계정
   const notStore = id => id === 'HQ' || id === 'ops' || id === 'hr';
   const isOps = () => S.ses && S.ses.role === 'ops';  // 운영팀(12-14): 매출판 + 급여 「매장별 합계」만
@@ -186,7 +186,7 @@
     if (r.p === 'go' && EMB_DEF[r.a] && !isOps() && !isHr()) return renderEmbed(r.a);
     embHideAll();
     if (isOps() && r.p !== 'pay') return renderHome();
-    if (isHr() && (r.p === 'pay' || r.p === 'go')) return renderHome();
+    if (isHr() && r.p === 'go') return renderHome();
     if (r.p !== 'sched') { SC.up = null; SC.list = null; SC.cur = {}; SC.ym = ''; SC.week = -1; }  // 나갔다 다시 열면 새로 읽음
     if (r.p === 'people') return renderPeople();
     if (r.p === 'sched') return renderSched(r.a);
@@ -236,11 +236,11 @@
     const draw = () => {
       const h = S.home, certs = h ? h.certs : [];
       const soon = certs.filter(c => c.left != null), none = certs.filter(c => c.left == null);
-      $app.innerHTML = bar(CFG.STORES.some(x => x[0] === S.ses.storeId) ? storeName(S.ses.storeId) : S.ses.name || storeName(S.ses.storeId), isHr() ? '인사행정 · 전 매장' : hq ? '본사 · 전 매장' : '이정 그룹') + `<main class="page">
+      $app.innerHTML = bar(CFG.STORES.some(x => x[0] === S.ses.storeId) ? storeName(S.ses.storeId) : S.ses.name || storeName(S.ses.storeId), isHr() ? '인사행정 · 급여' : hq ? '본사 · 전 매장' : '이정 그룹') + `<main class="page">
         ${soon.length ? `<section class="alert" aria-label="보건증 만료 임박·재등록"><h2>보건증 ${soon.some(c => c.due && c.dueLeft <= 0) ? '재등록 · ' : ''}만료 임박</h2>${soon.map(c => { const re = c.due && c.dueLeft <= 0; return `<a class="al-row${c.left < 0 || re ? ' over' : ''}" href="#/p/${encodeURIComponent(c.pid)}"><b class="dd">${re ? '재등록' : ddayTxt(c.left)}</b><span>${hq ? esc(storeName(c.storeId)) + ' · ' : ''}${esc(c.name)}</span><small>${re ? `발급예정 ${esc(c.due)} 지남 · 보건증 사진 다시 올리기` : '만료 ' + esc(c.exp)}</small></a>`; }).join('')}<p class="al-foot">새 검진일을 넣으면 사라집니다.</p></section>` : ''}
         ${none.length ? `<a class="note" href="#/people">보건증 검진일이 없는 직원 ${none.length}명 — 인사행정에서 넣어 주세요</a>` : ''}
         ${h && h.pending ? `<a class="note gold" href="#/people">${hq ? '확인 기다리는 입사·퇴사·휴직' : '본사 확인 기다리는 등록'} ${h.pending}건</a>` : ''}
-        ${isHr() ? '<nav class="tiles"><a class="tile" href="#/people"><b>직원</b><small>입사 · 퇴사 · 휴직 · 보건증</small></a><a class="tile" href="#/sched"><b>근무 스케줄</b><small>매장별 · 월별</small></a></nav>' : isOps() ? '<nav class="tiles"><a class="tile lock" href="#/pay"><b>급여 합계</b><small>매장별 인건비 · 인원 · 계획 · 전월</small></a></nav>' : `<nav class="tiles">
+        ${isHr() ? '<nav class="tiles"><a class="tile" href="#/people"><b>인사행정</b><small>직원 · 근무 스케줄 · 보건증</small></a><a class="tile lock" href="#/pay"><b>급여</b><small>전 매장 · 급여 비밀번호</small></a></nav>' : isOps() ? '<nav class="tiles"><a class="tile lock" href="#/pay"><b>급여 합계</b><small>매장별 인건비 · 인원 · 계획 · 전월</small></a></nav>' : `<nav class="tiles">
           <a class="tile" href="#/go/silsa"><b>월말 실사</b><small>수량 입력 · 실사표 인쇄</small></a>
           <a class="tile" href="#/go/inspect"><b>매장 점검</b><small>무드 · 육부 · 주방</small></a>
           <a class="tile" href="#/people"><b>인사행정</b><small>직원 · 보건증 · 근무 스케줄</small></a>
@@ -544,13 +544,13 @@
   async function renderPay() {
     const hq = isHq();
     if (!SAL.open) {
-      $app.innerHTML = bar('급여', hq ? '본사 · 전 매장' : storeName(S.ses.storeId), '#/') + `<main class="page"><div class="loading">확인 중…</div></main>`;
+      $app.innerHTML = bar('급여', hq ? '본사 · 전 매장' : isHr() ? '인사팀 · 전 매장' : storeName(S.ses.storeId), '#/') + `<main class="page"><div class="loading">확인 중…</div></main>`;
       let st; try { st = await salApi('status'); } catch (e) { $app.querySelector('.page').innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
       if (route().p !== 'pay') return;
       const first = hq && !st.hasPw;
       $app.querySelector('.page').innerHTML = `<form class="sheet form" id="salForm">
         <h2 class="h2 top">${first ? '본사 급여 비밀번호 정하기' : '급여 비밀번호'}</h2>
-        ${!hq && !st.hasPw ? '<p class="empty">이 매장 급여 비밀번호가 아직 정해지지 않았습니다. 본사에 문의해 주세요.</p>' : `
+        ${!hq && !st.hasPw ? `<p class="empty">${isHr() ? '인사팀' : '이 매장'} 급여 비밀번호가 아직 정해지지 않았습니다. 본사에 문의해 주세요.</p>` : `
         ${first ? '<p class="hint">처음 한 번만 정합니다. 매장 로그인 비밀번호와 다르게, 6자 이상으로 정해 주세요. 잊으면 급여를 다시 올려야 합니다.</p>' : ''}
         ${st.lockedUntil ? `<p class="err">비밀번호를 5번 틀려 ${esc(st.lockedUntil)}까지 잠겨 있습니다.</p>` : ''}
         <label class="fl">${first ? '새 급여 비밀번호' : '급여 비밀번호'}<input id="spw" type="password" autocomplete="off" required></label>
@@ -579,6 +579,7 @@
     touchSal(); freshen();
     if (hq) return renderPayHq();
     if (isOps()) return renderPayOps();
+    if (isHr()) return renderPayHr();
     const d = SAL.data[S.ses.storeId];
     $app.innerHTML = bar('급여', storeName(S.ses.storeId), '#/') + `<main class="page">
       <div class="sum"><span>${d ? '기준 ' + esc(d.dataDate || '') : ''}</span><span class="sp"></span><button class="btn sm" data-act="print">엑셀 양식으로 인쇄</button><button class="btn sm" data-act="salClose">급여 닫기</button></div>
@@ -591,14 +592,15 @@
     if (o.first) throw new Error('본사 급여 비밀번호를 먼저 정해야 합니다.');
     SAL.sal = o.sal; const wk = await Lock.wrapKeyFrom(pw, o.pepper, o.salt), keys = {}, data = {};
     for (const k of o.keys) if (k.wrap) keys[k.storeId] = await Lock.unwrap(wk, k.wrap);
+    if (isHr() && keys.hr && o.hr) { const m = await Lock.decJSON(keys.hr, o.hr); for (const id in m) keys[id] = Lock.b64u.dec(m[id]); }
     const payAt = {};
     let ops = null;
     for (const p of o.pay) if (keys[p.storeId] && p.storeId === 'ops') { ops = await Lock.decJSON(keys.ops, p.enc); payAt.ops = p.at; }
     for (const p of o.pay) if (keys[p.storeId] && p.storeId !== 'ops') { data[p.storeId] = await Lock.decJSON(keys[p.storeId], p.enc); payAt[p.storeId] = p.at; (data[p.storeId].rows || []).forEach((r, i) => { if (!r.rid) r.rid = 'x' + i; }); }
     let origRaw = null; if (o.origWrap) try { origRaw = await Lock.unwrap(wk, o.origWrap); } catch (e) {}
-    Object.assign(SAL, { open: true, t: isHq() ? 'HQ' : S.ses.storeId, wk, keys, data, payAt, ops, payN: o.pay.filter(p => p.storeId !== 'ops').length, peppers: o.peppers || { [isHq() ? 'HQ' : S.ses.storeId]: o.pepper }, origRaw, feedSig: o.feedSig || {}, at: o.uploaded || (o.pay[0] || {}).at || '' });
+    Object.assign(SAL, { open: true, t: isHq() ? 'HQ' : S.ses.storeId, wk, keys, data, payAt, ops, payN: o.pay.filter(p => p.storeId !== 'ops').length, peppers: o.peppers || { [isHq() ? 'HQ' : S.ses.storeId]: o.pepper }, origRaw, feedSig: o.feedSig || {}, hrEnc: o.hr || '', at: o.uploaded || (o.pay[0] || {}).at || '' });
     await Promise.all([loadPlan(), lp, isOps() ? loadOpsLive().catch(e => { SAL.opsErr = e.message; }) : null]); matchPids();
-    if (isHq()) { await refreshOps(pw); await publishFeeds(); }
+    if (isHq()) { await refreshOps(pw); await publishFeeds(); await refreshHr(); }
   }
 
   // ---------- 퇴사자는 급여 합계에서 바로 빠짐(12-15 과장님 「수정사항은 바로 반영되게」) ----------
@@ -684,7 +686,18 @@
       SAL.keys.ops = e.raw; SAL.ops = Object.assign({ at: r.at }, sum); SAL.payAt.ops = r.at; if (r.pepper) SAL.peppers.ops = r.pepper;
     } catch (err) { console.warn('운영팀 합계 갱신 못 함', err && err.message); }
   }
-  async function loadPlan() { try { SAL.plan = (await api('plan')).plan; } catch (e) { SAL.plan = null; } }
+  // 인사팀용 묶음: 매장 급여 열쇠 모두를 인사팀 열쇠로 잠금. 매장이 새로 생겼을 때만 다시 올림
+  async function refreshHr() {
+    try {
+      const ids = Object.keys(SAL.keys).filter(id => !notStore(id)).sort(); if (!ids.length) return;
+      const m = Object.fromEntries(ids.map(id => [id, Lock.b64u.enc(SAL.keys[id])]));
+      let raw = SAL.keys.hr, newKey; if (!raw) { raw = Lock.newRaw(); newKey = { hq: await Lock.wrap(SAL.wk, raw) }; }
+      else if (SAL.hrEnc) { try { if (JSON.stringify(await Lock.decJSON(raw, SAL.hrEnc)) === JSON.stringify(m)) return; } catch (e) {} }
+      const enc = await Lock.encJSON(raw, m), r = await salApi('saveHr', { enc, newKey });
+      SAL.keys.hr = raw; SAL.hrEnc = enc; SAL.peppers.hr = r.pepper;
+    } catch (err) { console.warn('인사팀 열쇠 묶음 갱신 못 함', err && err.message); }
+  }
+  async function loadPlan() { if (isHr()) { SAL.plan = null; return; } try { SAL.plan = (await api('plan')).plan; } catch (e) { SAL.plan = null; } }
 
   // ---------- 급여 비교(12-14 과장님): 전월 대비 증감 · 2027 사업계획 인건비 대비 ----------
   // 기준 달 = 급여 기준일(없으면 파일 이름의 날짜). 전월 = 지난달 급여를 올렸을 때 그 합계를 이번 급여 안에(잠근 채로) 같이 둔 것
@@ -775,19 +788,19 @@
   // 엑셀과 같은 칸: No · 성명 · 입사일 · 근무조 · 주 · 월 · 연봉, 직무별 줄
   function payBlock(d, opt) {
     const ed = !!(opt && opt.edit), cols = d.cols && d.cols.length === 7 ? d.cols : ['No', '성명', '입사일', '근무조', '주', '월', '연봉'];
-    let no = 0; const rows = liveRows(d), gone = ed ? (d.rows || []).filter(isLeft) : [], jobs = []; rows.forEach(r => { if (jobs.indexOf(r.job) < 0) jobs.push(r.job); });
+    let no = 0; const rows = liveRows(d), gone = ed || (opt && opt.view) ? (d.rows || []).filter(isLeft) : [], jobs = []; rows.forEach(r => { if (jobs.indexOf(r.job) < 0) jobs.push(r.job); });
     jobs.sort((a, b) => (JOBS.indexOf(a) < 0 ? 99 : JOBS.indexOf(a)) - (JOBS.indexOf(b) < 0 ? 99 : JOBS.indexOf(b)));
     const sum = k => rows.reduce((t, r) => { const v = k === 'y' ? yOf(r) : r[k]; return t + (typeof v === 'number' ? v : 0); }, 0);
     const by = s => rows.filter(r => r.shift === s).length, hall = rows.filter(r => HALL.indexOf(r.job) >= 0), kit = rows.filter(r => HALL.indexOf(r.job) < 0);
     return `<table class="pay"><caption>${esc(d.label || storeName(d.storeId))}</caption>
       <thead><tr><th>직무</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}${ed ? '<th></th>' : ''}</tr></thead><tbody>
-      ${jobs.map(j => rows.filter(r => r.job === j).sort(byJoin).map((r, i, a) => `<tr${i === 0 ? ' class="jfirst"' : ''}>${i === 0 ? `<th class="job" rowspan="${a.length}">${esc(j)}</th>` : ''}<td>${++no}</td><td class="nm">${esc(r.name)}</td><td>${esc(r.join || r.joinRaw)}</td><td>${esc(r.shift)}</td><td class="n">${won(r.w)}</td><td class="n">${won(r.m)}</td><td class="n"${typeof r.y !== 'number' && typeof r.m === 'number' ? ' title="엑셀에 연봉이 비어 월×12로 채움"' : ''}>${won(yOf(r))}</td>${ed ? `<td class="ed">${r.added ? `<span class="badge ${waiting(r) ? 'b-wait' : 'b-abs'}">${waiting(r) ? '확인 전' : '신규'}</span>` : ''}${r.hist && r.hist.some(h => h.what === '수정') ? '<span class="badge b-abs">변동</span>' : ''}<button type="button" class="btn sm" data-act="payEdit" data-sid="${esc(d.storeId)}" data-rid="${esc(r.rid)}">수정</button></td>` : ''}</tr>`).join('')).join('')}
+      ${jobs.map(j => rows.filter(r => r.job === j).sort(byJoin).map((r, i, a) => `<tr${i === 0 ? ' class="jfirst"' : ''}>${i === 0 ? `<th class="job" rowspan="${a.length}">${esc(j)}</th>` : ''}<td>${++no}</td><td class="nm">${esc(r.name)}</td><td>${opt && opt.view && /^20\d\d-/.test(r.join || '') ? `<span class="yy">20</span>${esc(r.join.slice(2))}` : esc(r.join || r.joinRaw)}</td><td>${esc(r.shift)}</td><td class="n">${won(r.w)}</td><td class="n">${won(r.m)}</td><td class="n"${typeof r.y !== 'number' && typeof r.m === 'number' ? ' title="엑셀에 연봉이 비어 월×12로 채움"' : ''}>${won(yOf(r))}</td>${ed ? `<td class="ed">${r.added ? `<span class="badge ${waiting(r) ? 'b-wait' : 'b-abs'}">${waiting(r) ? '확인 전' : '신규'}</span>` : ''}${r.hist && r.hist.some(h => h.what === '수정') ? '<span class="badge b-abs">변동</span>' : ''}<button type="button" class="btn sm" data-act="payEdit" data-sid="${esc(d.storeId)}" data-rid="${esc(r.rid)}">수정</button></td>` : ''}</tr>`).join('')).join('')}
       </tbody><tfoot>
         <tr><th>합계</th><td colspan="4">${rows.length}명</td><td class="n">${won(sum('w'))}</td><td class="n">${won(sum('m'))}</td><td class="n">${won(sum('y'))}</td>${ed ? '<td></td>' : ''}</tr>
         <tr><th>현재 인원</th><td colspan="${7 + ed}">종일 ${by('종일')} · 반일 ${by('반일')} · 오전 ${by('오전')} · 오후 ${by('오후')} · 총 ${rows.length}</td></tr>
         <tr><th>홀 / 주방</th><td colspan="${7 + ed}">홀 ${hall.length}명 · 월 ${won(hall.reduce((t, r) => t + (+r.m || 0), 0))} / 주방 ${kit.length}명 · 월 ${won(kit.reduce((t, r) => t + (+r.m || 0), 0))}</td></tr>
         ${gone.length ? `<tr class="gone"><th>퇴사 제외</th><td colspan="${7 + ed}">${gone.map(r => esc(r.name) + ' <small>' + esc(r.job) + '</small>').join(', ')} — 인사행정에서 퇴사로 확인돼 합계에서 뺐습니다.</td></tr>` : ''}
-        ${ed && SAL.leftErr ? `<tr><th>알림</th><td colspan="${7 + ed}" class="err">인사행정을 읽지 못해 퇴사자가 빠지지 않았을 수 있습니다.</td></tr>` : ''}
+        ${(ed || (opt && opt.view)) && SAL.leftErr ? `<tr><th>알림</th><td colspan="${7 + ed}" class="err">인사행정을 읽지 못해 퇴사자가 빠지지 않았을 수 있습니다.</td></tr>` : ''}
         ${ed ? `<tr class="cmp"><th>비교</th><td colspan="${7 + ed}">${cmpLine(d)}</td></tr>` : ''}
       </tfoot></table>`;
   }
@@ -819,7 +832,7 @@
     const r = await salApi('savePay', { storeId: sid, enc, base: (SAL.payAt || {})[sid] || '', pw, by, what, newKey, feed });
     (SAL.feedSig = SAL.feedSig || {})[sid] = { at: r.at, sig: feed.sig };
     SAL.keys[sid] = raw; SAL.data[sid] = d; (SAL.payAt = SAL.payAt || {})[sid] = r.at; if (r.pepper) SAL.peppers[sid] = r.pepper;
-    if (isHq()) await refreshOps(pw);
+    if (isHq()) { await refreshOps(pw); if (newKey) await refreshHr(); }
   }
   function payEditForm(sid, rid) {
     const d = SAL.data[sid], r = d && d.rows.find(x => x.rid === rid), box = document.getElementById('payEditBox'); if (!r || !box) return;
@@ -886,6 +899,18 @@
       ${SAL.opsErr ? `<p class="err">지금 합계를 다시 읽지 못했습니다(${esc(SAL.opsErr)}). 「새로 고침」을 눌러 주세요.</p>` : ''}
       ${L.length ? payCmpTable(null, L) + '<p class="hint">매장별 합계만 보입니다(이름·개인 급여 없음). 입사·급여 수정은 저장하는 대로, 퇴사는 본사가 확인하는 대로 바로 반영됩니다.</p>' : '<p class="empty">본사가 아직 급여 합계를 정리하지 않았습니다.</p>'}</main>`;
   }
+  // 인사팀: 전 매장 급여 보기·인쇄만(고치기·올리기·비밀번호·사업계획 비교 없음)
+  function renderPayHr() {
+    const stores = S.stores.filter(s => !notStore(s.id) && SAL.data[s.id]), pick = LS.get('group.payStore') || '', show = pick && SAL.data[pick] ? [pick] : stores.map(s => s.id), miss = (SAL.payN || 0) - stores.length;
+    const all = show.flatMap(id => liveRows(SAL.data[id]));
+    $app.innerHTML = bar('급여', '인사팀 · 전 매장', '#/') + `<main class="page wide">
+      <div class="sum"><span>${stores.length ? `${show.length}곳 · ${all.length}명 · 월 합계 ${won(all.reduce((t, r) => t + (typeof r.m === 'number' ? r.m : 0), 0))}원` : ''}</span><span class="sp"></span><button class="btn sm" data-act="salClose">급여 닫기</button></div>
+      ${miss > 0 ? `<p class="err">${miss}곳은 아직 열리지 않습니다. 본사가 급여 화면을 한 번 열면 보입니다.</p>` : ''}
+      ${stores.length ? `<label class="fl inline">매장<select id="payStore"><option value="">전 매장</option>${stores.map(s => `<option value="${esc(s.id)}"${pick === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+      <button class="btn sm" data-act="${show.length === 1 ? 'printOne">이 매장 인쇄' : 'printAll">전 매장 인쇄(엑셀 양식)'}</button>
+      <div class="paygrid payview">${show.map(id => `<div class="paywrap">${payBlock(SAL.data[id], { view: true })}</div>`).join('')}</div>` : miss > 0 ? '' : '<p class="empty">본사가 아직 급여를 올리지 않았습니다.</p>'}</main>`;
+    const ps = document.getElementById('payStore'); if (ps) ps.onchange = () => { LS.set('group.payStore', ps.value); renderPayHr(); };
+  }
   function renderPayHq() {
     const ids = Object.keys(SAL.data), stores = S.stores.filter(s => s.id !== 'HQ' && SAL.data[s.id]);
     const pick = LS.get('group.payStore') || '', show = pick && SAL.data[pick] ? [pick] : stores.map(s => s.id);
@@ -922,9 +947,9 @@
       let st = {}; try { st = await salApi('status'); } catch (e) { return; }
       const set = {}; (st.pwSet || []).forEach(x => set[x.target] = x.at);
       el.innerHTML = `<section class="sheet form"><h2 class="h2 top">급여 비밀번호 관리</h2>
-        <p class="hint">매장 급여 비밀번호는 그 매장 급여만 엽니다. 매장 로그인 비밀번호·본사 급여 비밀번호와 다르게, 6자 이상으로 정해 주세요. 바꾸면 예전 비밀번호는 바로 못 씁니다.</p>
+        <p class="hint">매장 급여 비밀번호는 그 매장 급여만 엽니다. 운영팀은 매장별 합계만, 인사팀은 전 매장 급여를 보기만 합니다. 매장 로그인 비밀번호·본사 급여 비밀번호와 다르게, 6자 이상으로 정해 주세요. 바꾸면 예전 비밀번호는 바로 못 씁니다.</p>
         <table class="mini"><thead><tr><th>대상</th><th>정한 때</th><th></th></tr></thead><tbody>
-        ${['HQ'].concat(S.stores.filter(s => s.id !== 'HQ' && s.id !== 'hr' && (s.login !== false || s.id === 'ops')).map(s => s.id)).map(id => `<tr><td>${esc(storeName(id))}</td><td>${esc(set[id] || '없음')}</td><td>${id === 'HQ' || SAL.keys[id] ? `<button class="btn sm" data-act="setPw" data-id="${esc(id)}">${set[id] ? '바꾸기' : '정하기'}</button>` : '<small class="mute">급여 올린 뒤</small>'}</td></tr>`).join('')}
+        ${['HQ'].concat(S.stores.filter(s => s.id !== 'HQ' && (s.login !== false || s.id === 'ops' || s.id === 'hr')).map(s => s.id)).map(id => `<tr><td>${esc(storeName(id))}</td><td>${esc(set[id] || '없음')}</td><td>${id === 'HQ' || SAL.keys[id] ? `<button class="btn sm" data-act="setPw" data-id="${esc(id)}">${set[id] ? '바꾸기' : '정하기'}</button>` : '<small class="mute">급여 올린 뒤</small>'}</td></tr>`).join('')}
         </tbody></table><div id="pwBox"></div></section>`;
     }
     if (kind === 'salLog') {
@@ -1002,7 +1027,7 @@
       const opsSum = UP.ops; delete pay.ops;
       for (const id in pay) SAL.data[id] = await Lock.decJSON(SAL.keys[id], pay[id]);
       SAL.at = r.at; SAL.payAt = { ops: r.at }; for (const id in pay) SAL.payAt[id] = r.at; SAL.payN = Object.keys(pay).length; SAL.ops = Object.assign({ at: r.at }, opsSum); UP = null; S.people = null;
-      await loadLeft(); matchPids(); await publishFeeds();
+      await loadLeft(); matchPids(); await publishFeeds(); await refreshHr();
       toast(`급여 ${Object.keys(pay).length}곳을 올리고 인사행정에 반영했습니다.`, true); renderPayHq();
     } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = '이대로 올리기'; }
   }

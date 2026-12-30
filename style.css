@@ -356,6 +356,47 @@ table.sch { border-collapse: separate; border-spacing: 0; width: 100%; table-lay
 .sch-lg span { display: inline-flex; align-items: center; gap: 6px; } .sch-lg .k { width: 34px; height: 24px; font-size: 11px; }
 @media (min-width: 720px) { .sch .nm { width: 130px; } .month .sch .nm { width: 100px; } }
 @media (min-width: 1000px) { .page.sch-pg { max-width: 1280px; } .month .sch thead th:not(.nm), .month .sch .sc { width: 29px; } .month .k { width: 27px; font-size: 10.5px; } .month .sch .tt, .month .sch thead th.tt { width: 48px; } .month .sch thead th.mm { width: 128px; } }
+/* 스케줄 고치기(12-30) */
+.sch-acts { display: flex; gap: 6px; flex-wrap: wrap; } .sch-edt { font-size: 18px; margin: 4px 0 10px; text-align: center; }
+.sch-eding .sch .sc, .sch-eding .sch th.nm[data-act] { cursor: pointer; }
+.sch-eding .sch th.nm[data-act] b { text-decoration: underline; text-decoration-color: var(--gold-line); text-underline-offset: 3px; }
+.sch-eding .sch td.mod { background: var(--gold-soft); box-shadow: inset 0 -3px 0 var(--gold-line); }
+.sch-eding .sch .pick { outline: 3px solid var(--forest-3); outline-offset: -3px; }
+.ed-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 36; background: #fff; border-top: 1px solid var(--line); box-shadow: 0 -4px 16px rgba(11,43,33,.12); padding: 10px max(12px, calc((100vw - 720px) / 2)) calc(10px + env(safe-area-inset-bottom)); }
+body:has(.ed-bar) .toast { bottom: auto; top: calc(70px + env(safe-area-inset-top)); z-index: 70; }
+.ed-t { margin: 0 0 8px; font-size: 15px; } .ed-t span { color: var(--forest-3); font-weight: 700; margin-left: 4px; }
+.mk { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-bottom: 10px; }
+.mk button { min-height: 44px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-ctl); background: #fff; display: grid; place-items: center; cursor: pointer; }
+.mk button[aria-pressed="true"] { border-color: var(--forest); box-shadow: inset 0 0 0 1.5px var(--forest); background: var(--forest-soft); }
+@media (min-width: 640px) { .mk { grid-template-columns: repeat(13, 1fr); } }
+.ed-b { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; } .ed-b .btn { padding: 8px 14px; }
+.ed-b input, .ed-who input, .ed-who select { min-width: 0; width: 100%; font-size: 16px; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-ctl); background: #fff; font-weight: 400; }
+.ed-who { display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 8px; margin-bottom: 10px; } .ed-who label { font-size: 12.5px; font-weight: 600; color: var(--mute-2); } .ed-who .w, .ed-wb { grid-column: 1 / -1; }
+.ed-wb { display: flex; align-items: center; justify-content: space-between; } .ed-wb .btn { margin-left: auto; min-height: 40px; } .ed-wb .lnk { min-height: 40px; font-size: 13.5px; }
+/* 월 마감 서명표(12-30): 화면에서는 종이 모양 미리 보기, 인쇄하면 A4 가로 */
+body.signing { overflow: hidden; } body.signing .to-top { display: none; }
+.sg-view { position: fixed; inset: 0; z-index: 60; overflow: auto; background: #D9DEDA; }
+.sg-top { position: sticky; top: 0; left: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: calc(10px + env(safe-area-inset-top)) 12px 10px; background: var(--forest); color: #fff; font-size: 13px; } .sg-top .pri { background: var(--gold); border-color: var(--gold); color: var(--forest); }
+.sg-warn { padding: 0 12px; }
+.sg-paper { width: 1100px; margin: 12px auto 40px; }
+.sg-page { display: flex; flex-direction: column; width: 1100px; min-height: 755px; margin: 0 0 18px; padding: 18px; background: #fff; color: #000; box-shadow: 0 2px 10px rgba(0,0,0,.15); }
+.sg-page header { display: flex; align-items: baseline; gap: 5mm; margin: 0 0 2mm; } .sg-page h1 { font-size: 20px; margin: 0; } .sg-page header b { font-size: 16px; } .sg-page header span { margin-left: auto; font-size: 12px; }
+.sg-page table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 10.5px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.sg-page th, .sg-page td { border: 1px solid #777; padding: 0; text-align: center; font-weight: 400; overflow: hidden; }
+.sg-page thead th { height: 8mm; background: #E8EDE9; font-weight: 700; } .sg-page thead small { display: block; font-size: 8.5px; font-weight: 400; }
+.sg-page tbody tr { height: 8.6mm; } .sg-page th.g { font-weight: 700; background: #F4F6F4; }
+.sg-page td.v { background: #E4E8E5; font-weight: 700; } .sg-page td.v span { font-size: 9.5px; letter-spacing: -.8px; white-space: nowrap; } .sg-page td.v .sm { font-size: 7.5px; }
+.sg-page .sun { color: #A01818; } .sg-page .sat { color: #1F4C8A; }
+.sg-page .j { font-size: 9.5px; word-break: break-all; } .sg-page .n { font-size: 12px; font-weight: 700; } .sg-page .t { font-weight: 700; } .sg-page .e { font-size: 8.5px; }
+.sg-page thead th:last-child, .sg-page td.sg { border-left: 2px solid #000; }
+.sg-page footer { margin-top: auto; padding-top: 2.5mm; } .sg-page footer p { margin: 0; } .sg-page .lg { font-size: 9.5px; color: #333; }
+.sg-page footer div { display: flex; justify-content: space-between; align-items: flex-end; gap: 6mm; margin-top: 2mm; font-size: 12.5px; } .sg-page footer small { display: block; font-size: 9px; color: #444; }
+.sg-page .mgr { white-space: nowrap; } .sg-page .mgr span { margin-left: 8mm; } .sg-page .mgr i { display: inline-block; width: 9mm; border-bottom: 1px solid #000; } .sg-page .mgr i.l { width: 32mm; margin: 0 1mm; }
+@media print {
+  body.signing { overflow: visible; background: #fff; } body.signing > :not(.sg-view) { display: none !important; }
+  .sg-view { position: static; overflow: visible; background: #fff; } .sg-top, .sg-warn { display: none; }
+  .sg-paper { zoom: 1 !important; width: auto; margin: 0; } .sg-page { width: 100%; min-height: 0; height: 190mm; margin: 0; padding: 0; box-shadow: none; break-after: page; break-inside: avoid; print-color-adjust: exact; -webkit-print-color-adjust: exact; } .sg-page:last-child { break-after: auto; }
+}
 /* 인사팀 급여 보기: 휴대폰에서 월·연봉까지 한 화면에(12-29) */
 .payview{margin-top:12px}
 @media (max-width:640px){.payview{display:block}.payview .paywrap{padding:12px 6px;margin:0 -8px 12px}.payview .yy{display:none}.payview table.pay{width:100%;min-width:0;font-size:11.5px;letter-spacing:-.04em}.payview table.pay th,.payview table.pay td{padding:7px 2px;white-space:nowrap}.payview table.pay th,.payview table.pay th.job,.payview table.pay td.nm,.payview table.pay tfoot td{white-space:normal;word-break:keep-all}.payview table.pay caption{font-size:15px}}

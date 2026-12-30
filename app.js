@@ -194,13 +194,14 @@
 
   function render() {
     requestAnimationFrame(topSync);
-    if (!S.ses) { embClear(); return renderLogin(); }
+    if (!S.ses) { SC.ed = null; closeSign(); embClear(); return renderLogin(); }
     const r = route();
     if (r.p === 'go' && EMB_DEF[r.a] && !isOps() && !isHr()) return renderEmbed(r.a);
     embHideAll();
     if (isOps() && r.p !== 'pay') return renderHome();
     if (isHr() && r.p === 'go') return renderHome();
-    if (r.p !== 'sched') { SC.up = null; SC.list = null; SC.cur = {}; SC.ym = ''; SC.week = -1; }  // 나갔다 다시 열면 새로 읽음
+    closeSign(); if (SC.ed && !schDirty()) SC.ed = null;
+    if (r.p !== 'sched') { if (SC.ed) toast('저장하지 않은 스케줄 고침이 남아 있습니다. 근무 스케줄로 돌아가 저장해 주세요.', true); SC.up = null; SC.list = null; SC.cur = {}; SC.ym = ''; SC.week = -1; }  // 나갔다 다시 열면 새로 읽음
     if (r.p === 'people') return renderPeople();
     if (r.p === 'sched') return renderSched(r.a);
     if (r.p === 'p') return renderPerson(r.a);
@@ -344,14 +345,25 @@
     } catch (e) { S.goPend = false; toast(e.message); }
   }
   // ---------- 근무 스케줄(12-29 과장님): 매장·달마다 표준 근무스케줄표 엑셀을 올리고 주간·한 달로 봄 ----------
-  const SC = { ym: '', list: null, cur: {}, view: '', week: -1, up: null };
+  const SC = { ym: '', list: null, cur: {}, view: '', week: -1, up: null, ed: null };
   const hrSeg = on => `<div class="seg hr-seg" role="group"><a href="#/people" aria-pressed="${on === 'people'}">직원</a><a href="#/sched" aria-pressed="${on === 'sched'}">근무 스케줄</a></div>`;
   const schStores = () => S.stores.filter(s => s.salesKey || (s.salesKey === undefined && CFG.STORES.some(c => c[0] === s.id)));
   const schMeta = (sid, ym) => (SC.list || []).find(m => m.storeId === sid && m.ym === ym);
   const schMonth = () => (SC.view || (innerWidth >= 1000 ? 'month' : 'week')) === 'month';
   // 한 달 보기는 달력 1일~말일(12-30 과장님): 그 달 날짜가 든 표를 모두 씀(12월 = 11월 표의 12/1~6 + 12월 표). 주간은 올린 표 그대로
   const schFiles = (sid, ym) => (SC.list || []).filter(m => m.storeId === sid && (schMonth() ? Sched.overlaps(m, ym) : m.ym === ym));
-  const schGot = m => { const c = SC.cur[m.storeId + '|' + m.ym]; return c && c.at === m.at ? c : null; };
+  const schRaw = m => { const c = SC.cur[m.storeId + '|' + m.ym]; return c && c.at === m.at ? c : null; };
+  // 고치는 중이면 표의 사본을 돌려줌(저장하기 전에는 원래 표를 건드리지 않음). _b = 고치기 전 줄
+  const schGot = m => {
+    const E = SC.ed; if (!E || E.sid !== m.storeId) return schRaw(m);
+    if (!E.files[m.ym]) { const c = schRaw(m); if (!c) return null; E.files[m.ym] = Object.assign({}, c, { rows0: c.rows, rows: c.rows.map(r => Object.assign({}, r, { d: r.d.slice(), _b: r })) }); }
+    return E.files[m.ym];
+  };
+  // 저장소에서 읽음. 그 사이 다른 사람이 저장했거나 지웠으면 목록도 맞춤
+  async function schLoad(sid, m) {
+    const c = (await api('schedGet', { storeId: sid, ym: m.ym })).sched; SC.cur[sid + '|' + m.ym] = c; if (!SC.list || (c && c.at === m.at)) return;
+    SC.list = SC.list.filter(x => !(x.storeId === sid && x.ym === m.ym)); if (c) { const o = Object.assign({}, c); delete o.rows; SC.list.push(o); }
+  }
   // 처음 여는 달: 오늘이 들어 있는 스케줄이 있으면 그 달(12월 표가 1월 3일까지 가는 식), 없으면 이번 달
   function schFirstYm(sid) { const t = todayKST(), m = (SC.list || []).filter(x => (!sid || x.storeId === sid) && x.from <= t && t <= Sched.addDays(x.from, x.n - 1)).map(x => x.ym).sort(); return m[0] || t.slice(0, 7); }
   const schNav = () => `<div class="ym-nav"><button class="btn sm" data-act="schYm" data-v="-1" aria-label="지난달">‹</button><b>${esc(Sched.ymText(SC.ym))}</b><button class="btn sm" data-act="schYm" data-v="1" aria-label="다음 달">›</button></div>`;
@@ -364,12 +376,13 @@
     }
     try { if (!SC.list) SC.list = (await api('schedList')).list; } catch (e) { return fail(e); }
     if (!here()) return;
+    if (SC.ed && SC.ed.sid === sid && !SC.ym) { SC.ym = SC.ed.ym; toast('저장하지 않은 고침을 이어서 보여 드립니다.'); }
     if (!SC.ym) SC.ym = sid && schMonth() ? todayKST().slice(0, 7) : schFirstYm(sid);
     if (hq && !sid) return drawSchedAll();
     drawSched(sid);
     const ym = SC.ym, need = schFiles(sid, ym).filter(m => !schGot(m)); if (!need.length) return;
     try {
-      await Promise.all(need.map(async m => { SC.cur[sid + '|' + m.ym] = (await api('schedGet', { storeId: sid, ym: m.ym })).sched; }));
+      await Promise.all(need.map(m => schLoad(sid, m)));
       if (here() && ym === SC.ym) drawSched(sid);
     } catch (e) { if (ym === SC.ym) fail(e); }
   }
@@ -384,19 +397,20 @@
     if (SC.week < 0 || SC.week >= W.length) { const i = W.findIndex(w => w.from <= today && today <= w.to); SC.week = i < 0 ? 0 : i; }
     return `<div class="seg" role="group"><button data-act="schView" data-v="week" aria-pressed="${!month}">주간</button><button data-act="schView" data-v="month" aria-pressed="${month}">${SC.up ? '파일 전체' : '한 달'}</button></div>
       ${month ? '' : `<div class="wk" role="group">${W.map((w, i) => `<button data-act="schWeek" data-v="${i}" aria-pressed="${i === SC.week}">${i + 1}주<small>${Sched.md(w.from)}~${Sched.md(w.to)}</small></button>`).join('')}</div>`}
-      ${Sched.table(s, month ? s.rows[0].d.map((_, i) => i) : W[SC.week].i, today, month)}${Sched.legend(s)}`;
+      ${Sched.table(s, month ? s.rows[0].d.map((_, i) => i) : W[SC.week].i, today, month, act)}${Sched.legend(s)}`;
   }
   function drawSched(sid) {
-    const hq = isAdm(), month = schMonth(), m = schMeta(sid, SC.ym), F = schFiles(sid, SC.ym), got = F.map(schGot), U = SC.up, y = window.scrollY, at = `${sid}|${SC.ym}|${!!U}`, sx = SC.drawn === at ? (document.querySelector('.sch-wrap.month') || {}).scrollLeft || 0 : 0; SC.drawn = at;  // 달을 넘기면 1일(이번 달은 오늘)부터
+    const hq = isAdm(), month = schMonth(), m = schMeta(sid, SC.ym), F = schFiles(sid, SC.ym), got = F.map(schGot), U = SC.up, E = !U && SC.ed && SC.ed.sid === sid ? SC.ed : null, y = window.scrollY, at = `${sid}|${SC.ym}|${!!U}`, sx = SC.drawn === at ? (document.querySelector('.sch-wrap.month') || {}).scrollLeft || 0 : 0; SC.drawn = at;  // 달을 넘기면 1일(이번 달은 오늘)부터
     const s = !F.length || got.includes(null) ? null : month ? Sched.calendar(SC.ym, got) : got[0], ready = s && (s.rows || []).length;
     const to = x => Sched.addDays(x.from, x.n - 1), used = s && month ? F.filter((_, i) => s.used.includes(got[i])).sort((a, b) => a.from < b.from ? -1 : 1) : F;
     const pick = (t, pri) => `<label class="btn${pri ? ' pri' : ' sm'} file-btn">${t}<input type="file" id="schFile" accept=".xlsx" hidden></label>`;
-    $app.innerHTML = bar(U ? '올리기 전 확인' : '인사행정', storeName(sid), hq ? '#/sched' : '#/') + `<main class="page${month ? ' wide sch-pg' : ''}">${hq || U ? '' : hrSeg('sched')}<div id="schBody">${U ? schUpHtml(U) : schNav() + (F.length ? `
-      <div class="sum"><span><b>${month ? `${Sched.mdLong(SC.ym + '-01')} ~ ${Sched.mdLong(Sched.monthEnd(SC.ym))}` : `${Sched.mdLong(m.from)} ~ ${Sched.mdLong(to(m))}`}</b>${ready ? `<small class="mute"> · ${s.rows.length}명</small>` : ''}</span><span class="sp"></span>${pick(m ? '다시 올리기' : `${+SC.ym.slice(5)}월 올리기`)}</div>
+    $app.innerHTML = bar(U ? '올리기 전 확인' : E ? '스케줄 고치기' : '인사행정', storeName(sid), hq ? '#/sched' : '#/') + `<main class="page${month ? ' wide sch-pg' : ''}${E ? ' sch-eding' : ''}">${hq || U || E ? '' : hrSeg('sched')}<div id="schBody">${U ? schUpHtml(U) : (E ? `<h2 class="sch-edt">${esc(Sched.ymText(SC.ym))}</h2>` : schNav()) + (F.length ? `
+      <div class="sum"><span><b>${month ? `${Sched.mdLong(SC.ym + '-01')} ~ ${Sched.mdLong(Sched.monthEnd(SC.ym))}` : `${Sched.mdLong(m.from)} ~ ${Sched.mdLong(to(m))}`}</b>${ready ? `<small class="mute"> · ${s.rows.length}명</small>` : ''}</span><span class="sp"></span>${E ? (m ? '<button class="btn sm" data-act="schAdd">직원 추가</button>' : '') : `<span class="sch-acts">${ready ? '<button class="btn sm" data-act="schEdit">고치기</button><button class="btn sm" data-act="schSign">서명표 출력</button>' : ''}${pick(m ? '다시 올리기' : `${+SC.ym.slice(5)}월 올리기`)}</span>`}</div>
       ${s && month ? schMiss(s, m) : ''}
-      ${ready ? schView(s) : s ? '<p class="note">이 달에 근무하는 직원이 없습니다.</p>' : '<div class="loading">스케줄 불러오는 중…</div>'}
-      <p class="hint">${used.map(f => `${month ? `${+f.ym.slice(5)}월 표(${Sched.md(f.from)}~${Sched.md(to(f))}) · ` : ''}${esc(f.at)} ${esc(f.by)} 올림`).join('<br>')}${isHq() && m ? `${month ? '<br>' : ' · '}<button class="lnk" data-act="schDel" data-id="${esc(sid)}">${+SC.ym.slice(5)}월 표 지우기</button>` : ''}</p>` : `
-      <section class="sheet sch-none"><b>${esc(Sched.ymText(SC.ym))} 스케줄이 없습니다</b><p>본사에서 보낸 「이정 표준 근무스케줄표」 엑셀에 적은 뒤 그 파일을 올려 주세요.</p>${pick('스케줄 엑셀 올리기', true)}</section>`)}</div></main>`;
+      ${ready ? schView(s, E && schEdView(E)) : s ? '<p class="note">이 달에 근무하는 직원이 없습니다.</p>' : '<div class="loading">스케줄 불러오는 중…</div>'}
+      <p class="hint">${used.map(f => `${month ? `${+f.ym.slice(5)}월 표(${Sched.md(f.from)}~${Sched.md(to(f))}) · ` : ''}${esc(f.at)} ${esc(f.by)} 저장`).join('<br>')}${isHq() && m && !E ? `${month ? '<br>' : ' · '}<button class="lnk" data-act="schDel" data-id="${esc(sid)}">${+SC.ym.slice(5)}월 표 지우기</button>` : ''}</p>` : `
+      <section class="sheet sch-none"><b>${esc(Sched.ymText(SC.ym))} 스케줄이 없습니다</b><p>본사에서 보낸 「이정 표준 근무스케줄표」 엑셀에 적은 뒤 그 파일을 올려 주세요.</p>${pick('스케줄 엑셀 올리기', true)}</section>`)}</div></main>${E ? schEdBar(E) : ''}`;
+    if (E) { E.shown = s; schEdHook(sid, E); }
     const f = document.getElementById('schFile'); if (f) f.onchange = () => { const x = f.files[0]; f.value = ''; if (x) schPick(sid, x); };
     const n = document.getElementById('scYm'); if (n) n.onchange = () => { try { U.p = Sched.parse(U.all[U.no].x, n.value); SC.week = -1; } catch (e) { toast(e.message, true); } drawSched(sid); };
     const g = document.getElementById('scSheet'); if (g) g.onchange = () => { U.no = +g.value; U.p = U.all[U.no].p; SC.week = -1; drawSched(sid); };
@@ -427,7 +441,7 @@
     return `<section class="sheet form sch-up"><div class="kv"><div><span>파일</span>${esc(U.name)}</div><div><span>기간</span>${Sched.mdLong(p.from)} ~ ${Sched.mdLong(Sched.addDays(p.from, p.n - 1))}</div><div><span>인원</span>${Sched.sections(p).map(g => `${esc(g.s)} ${g.rows.length}명`).join(' · ')}</div></div>
       ${U.all.length > 1 ? `<label class="fl">시트<select id="scSheet">${U.all.map((a, i) => `<option value="${i}"${i === U.no ? ' selected' : ''}>${esc(a.x.sheet)}</option>`).join('')}</select></label>` : ''}
       <label class="fl">몇 월 스케줄<select id="scYm">${yms.map(v => `<option value="${v}"${v === p.ym ? ' selected' : ''}>${esc(Sched.ymText(v))}</option>`).join('')}</select></label>
-      ${warn.map(w => `<p class="note">${esc(w)}</p>`).join('')}${old ? `<p class="note gold">${esc(Sched.ymText(p.ym))} 스케줄이 이미 있습니다. 올리면 새 파일 내용으로 바뀝니다.</p>` : ''}
+      ${warn.map(w => `<p class="note">${esc(w)}</p>`).join('')}${old ? `<p class="note gold">${esc(Sched.ymText(p.ym))} 스케줄이 이미 있습니다. 올리면 새 파일 내용으로 바뀌고, 앱에서 고친 내용도 없어집니다.</p>` : ''}
       <label class="fl">올리는 사람<input id="scBy" value="${esc(U.by == null ? byName() : U.by)}" maxlength="20" autocomplete="off"></label>
       <div class="sch-btns"><button class="btn" data-act="schCancel">취소</button><button class="btn pri" id="scGo">${esc(nm)} ${+p.ym.slice(5)}월로 올리기</button></div></section>
       ${schView(p)}`;
@@ -441,6 +455,66 @@
       toast(`${Sched.ymText(p.ym)} 스케줄을 ${o.replaced ? '바꿨습니다' : '올렸습니다'}.`); if (route().p === 'sched') renderSched(isAdm() ? sid : '');
     } catch (e) { U.busy = false; toast(e.message, true); b.disabled = false; b.textContent = t; }
   }
+
+  // ---------- 앱에서 고치기(12-30 과장님) ----------
+  // 한 달 보기에서는 앞뒤 달 표의 칸도 고칠 수 있음(12/1~6은 11월 표). 저장할 때 바뀐 표만 통째로 다시 저장(schedPut)
+  const schOut = r => ({ s: r.s, j: r.j, n: r.n, q: r.q, d: r.d, m: r.m });
+  const schDiff = f => { let n = f.rows0.length - f.rows.filter(r => r._b).length; f.rows.forEach(r => { const b = r._b; if (!b) return n++; r.d.forEach((v, i) => { if (v !== b.d[i]) n++; }); if (r.s !== b.s || r.j !== b.j || r.n !== b.n || r.m !== b.m) n++; }); return n; };
+  const schDirty = () => SC.ed ? Object.values(SC.ed.files).reduce((t, f) => t + schDiff(f), 0) : 0;
+  const schEdView = E => ({ on: o => E.sel && E.sel.r === o.r && E.sel.i === o.i, mod: o => !o.r._b ? !!o.r.d[o.i] : o.r.d[o.i] !== o.r._b.d[o.i], who: (s, r) => { const l = Sched.refsOf(s, r); return E.who && l.some(x => E.who.some(y => x.r === y.r)); } });
+  function schEdBar(E) {
+    const o = E.sel, w = E.who, n = schDirty(); let top;
+    if (w) {
+      const r = w[0].r, own = w.find(x => x.f.ym === SC.ym), secs = [...new Set(['홀', '주방', ...w[0].f.rows.map(x => x.s), r.s])];
+      top = `<div class="ed-who"><label>구분<select data-f="s">${secs.map(v => `<option${v === r.s ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select></label><label>직급<input data-f="j" value="${esc(r.j)}" maxlength="16" autocomplete="off"></label><label>성명<input data-f="n" value="${esc(r.n)}" maxlength="20" autocomplete="off"></label><label class="w">비고<input data-f="m" value="${esc(r.m)}" maxlength="60" autocomplete="off"></label><div class="ed-wb">${own ? `<button class="lnk" data-act="schDrop">${+SC.ym.slice(5)}월 표에서 이 줄 빼기</button>` : ''}<button class="btn sm" data-act="schWhoOk">확인</button></div></div>`;
+    } else if (o) {
+      const v = o.r.d[o.i], d = Sched.addDays(o.f.from, o.i);
+      top = `<p class="ed-t"><b>${esc(o.r.n || '이름 없음')}</b> ${Sched.mdLong(d)}(${'일월화수목금토'[new Date(d + 'T00:00:00Z').getUTCDay()]}) <span>${esc(Sched.markName(v))}</span></p>${Sched.marks(v)}`;
+    } else top = '<p class="ed-t mute">고칠 칸을 누르고 표시를 고르세요. 이름을 누르면 이름·직급을 고칩니다.</p>';
+    return `<div class="ed-bar" id="edBar">${top}<div class="ed-b"><button class="btn" data-act="schEdNo">취소</button><input id="edBy" value="${esc(E.by == null ? byName() : E.by)}" maxlength="20" placeholder="고치는 사람" aria-label="고치는 사람" autocomplete="off"><button class="btn pri" data-act="schSave"${n && !E.busy ? '' : ' disabled'}>${E.busy ? '저장 중…' : n ? `저장 (${n}곳)` : '저장'}</button></div></div>`;
+  }
+  function schEdHook(sid, E) {
+    const b = document.getElementById('edBar'), pg = document.querySelector('.sch-eding'); pg.style.paddingBottom = b.offsetHeight + 24 + 'px';
+    document.getElementById('edBy').oninput = e => { E.by = e.target.value; };
+    b.querySelectorAll('[data-f]').forEach(el => { el.oninput = () => { const v = el.value.replace(/\s+/g, ' ').trim(); E.who.forEach(x => { x.r[el.dataset.f] = v; }); const n = schDirty(), g = b.querySelector('[data-act="schSave"]'); g.disabled = !n || E.busy; g.textContent = n ? `저장 (${n}곳)` : '저장'; }; });
+    const c = document.querySelector('.sch td.pick, .sch th.pick'); if (!c || !E.see) return; E.see = false;  // 고른 칸이 아래 판에 가리면 올려 줌
+    requestAnimationFrame(() => { const over = c.getBoundingClientRect().bottom - (innerHeight - b.offsetHeight) + 14; if (over > 0) window.scrollBy(0, over); });
+  }
+  async function schSave(sid) {
+    const E = SC.ed; if (E.busy) return;
+    const blank = Object.values(E.files).some(f => f.rows.some(r => !r.n && (!r._b || r._b.n))); if (blank) return toast('이름이 빈 줄이 있습니다. 이름을 넣거나 그 줄을 빼 주세요.', true);
+    const by = needBy(document.getElementById('edBy')); if (!by) return;
+    E.busy = true; E.by = by; drawSched(sid);
+    try {
+      for (const f of Object.values(E.files).filter(schDiff)) {
+        if (!f.rows.length) throw new Error('직원 줄을 모두 뺄 수는 없습니다.');
+        const now = (await api('schedGet', { storeId: sid, ym: f.ym })).sched;  // 여는 사이 다른 사람이 저장했으면 덮어쓰지 않음
+        if (!now || now.at !== f.at) throw new Error(now ? `${now.by} 님이 ${String(now.at).slice(5, 16)}에 ${+f.ym.slice(5)}월 표를 먼저 저장했습니다. 「취소」를 누른 뒤 새 내용에서 다시 고쳐 주세요.` : `${+f.ym.slice(5)}월 표가 지워졌습니다. 엑셀을 다시 올려 주세요.`);
+        const rows = f.rows.map(schOut), o = await api('schedPut', { storeId: sid, by, sched: { ym: f.ym, from: f.from, n: f.n, rows } });
+        SC.list = (SC.list || []).filter(m => !(m.storeId === sid && m.ym === f.ym)).concat([o.saved]); SC.cur[sid + '|' + f.ym] = Object.assign({}, o.saved, { rows }); delete E.files[f.ym];
+      }
+      if (SC.ed === E) SC.ed = null; toast('고친 스케줄을 저장했습니다.');
+    } catch (e) { E.busy = false; toast(e.message, true); }
+    if (S.ses && route().p === 'sched') renderSched(isAdm() ? route().a : '');
+  }
+  window.addEventListener('beforeunload', e => { if (schDirty()) { e.preventDefault(); e.returnValue = ''; } });
+  // ---------- 월 마감 서명표(12-30 과장님): 미리 보고 인쇄. 같은 화면에서 인쇄해 팝업이 막히는 일이 없음 ----------
+  function closeSign() { document.querySelectorAll('.sg-view, #sgCss').forEach(e => e.remove()); document.body.classList.remove('signing'); }
+  async function openSign(sid, b) {
+    const ym = SC.ym, files = () => SC.list.filter(m => m.storeId === sid && Sched.overlaps(m, ym)); b.disabled = true;
+    try {
+      await Promise.all(files().filter(m => !schRaw(m)).map(m => schLoad(sid, m)));
+      if (route().p !== 'sched' || SC.ym !== ym) return;
+      const L = files().map(schRaw).filter(Boolean), s = Sched.calendar(ym, L); if (!s.rows.length) return toast('이 달에 근무하는 직원이 없습니다.');
+      const last = s.used.map(f => f.at).sort().pop() || '', t = todayKST(), warn = schMiss(s, schMeta(sid, ym)) + (t < Sched.monthEnd(ym) ? '<p class="note gold">아직 달이 끝나지 않았습니다. 뒤에 스케줄을 고치면 다시 출력해 주세요.</p>' : '');
+      closeSign(); const css = document.createElement('style'); css.id = 'sgCss'; css.textContent = '@page{size:A4 landscape;margin:8mm}@media print{html{background:#fff}}'; document.head.appendChild(css);
+      const v = document.createElement('div'); v.className = 'sg-view'; v.setAttribute('role', 'dialog'); v.setAttribute('aria-label', '월 마감 서명표');
+      v.innerHTML = `<div class="sg-top"><button class="btn" data-act="signClose">닫기</button><span>A4 가로로 인쇄</span><button class="btn pri" data-act="signPrint">인쇄 · PDF 저장</button></div><div class="sg-warn">${warn}</div><div class="sg-paper">${Sched.signPages(s, storeName(sid), `스케줄 마지막 저장 ${last.slice(0, 16)} · 출력 ${t}`)}</div>`;
+      document.body.appendChild(v); document.body.classList.add('signing'); signFit();
+    } catch (e) { toast(e.message, true); } finally { b.disabled = false; }
+  }
+  function signFit() { const p = document.querySelector('.sg-paper'); if (p) p.style.zoom = Math.min(1, (innerWidth - 24) / 1100); }
+  window.addEventListener('resize', signFit);
 
   function byName() { return LS.get('group.by') || ''; }
   function needBy(el) { const v = (el && el.value || '').trim(); if (!v) { toast('등록하는 사람 이름을 넣어 주세요.'); el && el.focus(); return null; } LS.set('group.by', v); return v; }
@@ -1140,6 +1214,22 @@
       // 한 달 → 주간: 그 달 표가 아직 없으면 그 달 날짜가 든 표로(1월 초는 12월 표)
       if (b.dataset.v === 'week' && !schMeta(sid, SC.ym)) { const f = SC.list.find(m => m.storeId === sid && Sched.overlaps(m, SC.ym)); if (f) SC.ym = f.ym; }
       SC.week = -1; renderSched(route().a); }
+    else if (a === 'schEdit') { const sid = isAdm() ? route().a : S.ses.storeId; if (SC.ed && schDirty() && !confirm(`${storeName(SC.ed.sid)} 스케줄에 저장하지 않은 고침이 있습니다. 버리고 새로 고칠까요?`)) return; SC.ed = { sid, ym: SC.ym, files: {}, sel: null, who: null, by: null }; drawSched(sid); }
+    else if (a === 'schSign') openSign(isAdm() ? route().a : S.ses.storeId, b);
+    else if (a === 'signClose') closeSign();
+    else if (a === 'signPrint') window.print();
+    else if (/^sch(Cell|Who|WhoOk|Mark|Add|Drop|EdNo|Save)$/.test(a)) {
+      const E = SC.ed; if (!E || E.busy) return; const sid = E.sid, s = E.shown;
+      if (a === 'schSave') return schSave(sid);
+      if (a === 'schEdNo') { const n = schDirty(); if (n && !confirm(`고친 ${n}곳을 저장하지 않고 버릴까요?`)) return; SC.ed = null; SC.list = null; return renderSched(isAdm() ? sid : ''); }
+      if (a === 'schCell') { const r = s.rows[+b.dataset.r], o = Sched.srcOf(s, r, +b.dataset.i); if (!o) return toast(s.miss && s.miss[+b.dataset.i] ? '표가 없는 날입니다. 그 달 엑셀을 먼저 올려 주세요.' : '그날이 든 달의 표에 없는 직원입니다.', true); E.who = null; E.sel = o; E.see = true; }
+      else if (a === 'schMark') { if (!E.sel) return; E.sel.r.d[E.sel.i] = b.dataset.v; }
+      else if (a === 'schWho') { E.sel = null; E.who = Sched.refsOf(s, s.rows[+b.dataset.r]); E.see = true; }
+      else if (a === 'schWhoOk') { if (!E.who[0].r.n) return toast('이름을 넣어 주세요.'); E.who = null; }
+      else if (a === 'schAdd') { const m = schMeta(sid, SC.ym), f = m && schGot(m); if (!f) return; if (f.rows.length >= 120) return toast('직원 줄이 너무 많습니다.'); const r = { s: f.rows.length ? f.rows[f.rows.length - 1].s : '홀', j: '', n: '', q: '', d: Array(f.n).fill(''), m: '' }; f.rows.push(r); E.sel = null; E.who = [{ f, r }]; E.see = true; toast('이름을 넣은 뒤, 입사한 날 칸에 「입사」를 넣으면 그 전 날은 세지 않습니다.', true); }
+      else if (a === 'schDrop') { const x = E.who.find(y => y.f.ym === SC.ym); if (!x || !confirm(`${x.r.n || '이름 없는 줄'}을(를) ${+SC.ym.slice(5)}월 표에서 뺄까요?\n그만둔 직원은 빼지 말고 마지막 날에 「퇴사」를 넣어 주세요.`)) return; x.f.rows = x.f.rows.filter(r => r !== x.r); E.who = null; }
+      drawSched(sid);
+    }
     else if (a === 'schCancel') { if (SC.up && !SC.up.busy) { SC.up = null; SC.week = -1; renderSched(route().a); } }
     else if (a === 'schDel') {
       const id = b.dataset.id, ym = SC.ym, f = schMeta(id, ym); if (!f || !confirm(`${storeName(id)} ${Sched.ymText(ym)} 표(${Sched.md(f.from)}~${Sched.md(Sched.addDays(f.from, f.n - 1))})를 지울까요?\n지우면 되돌릴 수 없고 매장이 다시 올려야 합니다.`)) return;
@@ -1183,7 +1273,7 @@
       if (v && v !== MYVER) { NEWVER = v; verBar(); }
     } catch (e) {}
   }
-  const verBusy = () => SAL.open || route().p === 'go' || route().p === 'join' || route().p === 'acct' || !!SC.up || !!document.querySelector('input:focus, textarea:focus, select:focus, #payEditBox form');
+  const verBusy = () => SAL.open || route().p === 'go' || route().p === 'join' || route().p === 'acct' || !!SC.up || !!SC.ed || !!document.querySelector('.sg-view') || !!document.querySelector('input:focus, textarea:focus, select:focus, #payEditBox form');
   function verGo() { location.replace(location.pathname + '?r=' + encodeURIComponent(NEWVER) + location.hash); }
   function verBar() {
     if (!NEWVER) return;

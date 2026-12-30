@@ -25,11 +25,13 @@
   function parse(x, pickYm) {
     for (const k in x.cells) if (typeof x.cells[k] === 'string' && /주민(등록)?번호|계좌번호/.test(flat(x.cells[k]))) throw Object.assign(new Error('주민번호·계좌번호가 있는 파일은 올릴 수 없습니다. 「이정 표준 근무스케줄표」만 올려 주세요.'), { hard: true });
     // 머리줄: 「직급 · 성명」이 나란히 있고 그 오른쪽으로 날짜가 이어지는 줄(매장이 앞에 칸을 더 넣어도 찾음)
-    let hr = 0, nc = 0;
+    // dc = 첫 날짜 칸. 1일이 월요일이 아닌 달에 첫 주의 지난달 날짜 칸을 비워 둔 파일이 있어(12-30 대송 여의도) 빈칸은 여섯 칸까지 건너뜀
+    let hr = 0, nc = 0, dc = 0;
+    const isDay = v => Number(v) >= 1 && Number(v) <= 31;
     for (let r = 1; r <= Math.min(12, x.maxR) && !hr; r++) for (let c = 2; c <= 10; c++)
-      if (flat(x.get(c, r)) === '성명' && flat(x.get(c - 1, r)) === '직급' && Number(x.get(c + 1, r)) >= 1 && Number(x.get(c + 1, r)) <= 31) { hr = r; nc = c; break; }
+      if (flat(x.get(c, r)) === '성명' && flat(x.get(c - 1, r)) === '직급') { let k = c + 1; while (k < c + 7 && !flat(x.get(k, r))) k++; if (isDay(x.get(k, r))) { hr = r; nc = c; dc = k; break; } }
     if (!hr) throw new Error('「이정 표준 근무스케줄표」 양식이 아닙니다. 본사에서 보낸 양식에 적어서 올려 주세요.');
-    const days = []; for (let c = nc + 1; c <= x.maxC; c++) { const v = Number(x.get(c, hr)); if (!(v >= 1 && v <= 31)) break; days.push(v); }
+    const days = []; for (let c = dc; c <= x.maxC && isDay(x.get(c, hr)); c++) days.push(Number(x.get(c, hr)));
     if (days.length < 7 || days.length > 45) throw new Error('날짜 줄을 읽지 못했습니다. 양식의 날짜 칸을 지우지 않았는지 확인해 주세요.');
     const warn = [];
     let ym = '', store = '';
@@ -37,7 +39,7 @@
     for (let r = 1; r < hr; r++) for (let c = 1; c <= 8; c++) { const v = x.get(c, r); if (typeof v !== 'string') continue; if (!ym) ym = ymOf(v); if (flat(v) === '매장') store = one(x.get(c + 1, r)); }
     if (!ym) ym = ymOf(x.sheet); const found = ym; if (pickYm) ym = pickYm; if (!ym) throw new Error('몇 월 스케줄인지 읽지 못했습니다. 맨 위 제목에 「26년 12월 근무스케줄」처럼 적어 주세요.');
     // 첫 칸이 21일보다 크면 지난달 끝에서 시작하는 표. 그 뒤로 하루씩 이어지고 요일도 달력과 맞아야 함
-    const wds = days.map((v, i) => { const w = flat(x.get(nc + 1 + i, hr + 1)); return w && WD.includes(w[0]) ? w[0] : ''; });
+    const wds = days.map((v, i) => { const w = flat(x.get(dc + i, hr + 1)); return w && WD.includes(w[0]) ? w[0] : ''; });
     const fit = m => { const from = `${days[0] > 20 ? addYm(m, -1) : m}-${pad(days[0])}`; return { from, bad: days.findIndex((v, i) => +addDays(from, i).slice(8) !== v), wrong: wds.filter((w, i) => w && w !== WD[wdOf(addDays(from, i))]).length }; };
     let f = fit(ym);
     if (!pickYm && (f.bad >= 0 || f.wrong) && wds.filter(Boolean).length >= 7) {  // 제목의 달만 안 고친 파일: 날짜·요일이 딱 맞는 가까운 달을 찾음
@@ -47,21 +49,23 @@
     if (f.bad >= 0) throw new Error(`날짜가 이어지지 않습니다(${f.bad + 1}번째 날짜 칸 「${days[f.bad]}」). 제목의 달과 날짜 칸을 확인해 주세요.`);
     if (f.wrong) warn.push(`요일이 ${ymText(ym)} 달력과 맞지 않습니다. 맞는 달인지 확인해 주세요.`);
     const from = f.from;
-    const end = nc + days.length, head = c => flat(x.get(c, hr - 1)) + flat(x.get(c, hr));
+    const end = dc + days.length - 1, head = c => flat(x.get(c, hr - 1)) + flat(x.get(c, hr));
     let qc = 0, mc = 0; for (let c = end + 1; c <= Math.min(x.maxC, end + 20); c++) { const h = head(c); if (!qc && /^당월휴무/.test(h)) qc = c; if (!mc && /^비고/.test(h)) mc = c; }
-    const rows = []; let sec = '', hidden = 0, odd = {};
+    const rows = []; let sec = '', hidden = 0, odd = {}, lost = 0;
     for (let r = hr + 2; r <= Math.min(x.maxR, hr + 120); r++) {
       let stop = false; for (let c = 1; c <= nc; c++) if (/^※|^참고$/.test(flat(x.get(c, r)))) stop = true; if (stop) break;
       if (nc > 3) { const s = flat(x.get(nc - 3, r)); if (s && s.length <= 6 && isNaN(s)) sec = s; }
-      const d = days.map((v, i) => { let t = flat(x.get(nc + 1 + i, r)); t = ALIAS[t] || t; if (t && !CODES[t]) { t = t.slice(0, 6); if (secret(t)) t = ''; if (t) odd[t] = (odd[t] || 0) + 1; } return t; });
+      const d = days.map((v, i) => { let t = flat(x.get(dc + i, r)); t = ALIAS[t] || t; if (t && !CODES[t]) { t = t.slice(0, 6); if (secret(t)) t = ''; if (t) odd[t] = (odd[t] || 0) + 1; } return t; });
       let n = one(x.get(nc, r)).slice(0, 20), j = one(x.get(nc - 1, r)).slice(0, 16), m = mc ? one(x.get(mc, r)).slice(0, 60) : '';
       if (!n && !d.some(v => CODES[v])) continue;  // 표 아래 「특이사항」 같은 메모 줄은 직원이 아님
+      for (let c = nc + 1; c < dc; c++) if (flat(x.get(c, r))) lost++;
       if (secret(n)) { n = ''; hidden++; } if (secret(j)) { j = ''; hidden++; } if (secret(m)) { m = ''; hidden++; }
       const q = qc ? x.get(qc, r) : ''; rows.push({ s: sec || '직원', j, n, q: typeof q === 'number' && q >= 0 && q <= 31 ? q : '', d, m });
     }
     if (!rows.length) throw new Error('직원 이름이 한 명도 없습니다. 스케줄을 채운 파일인지 확인해 주세요.');
     const noName = rows.filter(r => !r.n).length; if (noName) warn.push(`이름이 없는 줄이 ${noName}개 있습니다.`);
     if (Object.keys(odd).length) warn.push(`양식에 없는 표시가 있습니다: ${Object.keys(odd).slice(0, 6).join(', ')}. 근무로 셉니다.`);
+    if (lost) warn.push(`날짜가 비어 있는 앞 칸의 표시 ${lost}개는 읽지 않았습니다. 넣으려면 그 칸 위에 날짜를 적어 주세요.`);
     if (hidden) warn.push(`개인 번호처럼 보이는 글 ${hidden}곳은 빼고 올립니다.`);
     if (!rows.some(r => r.d.some(Boolean))) warn.push('휴무 표시가 하나도 없습니다.');
     return { ym, found, from, n: days.length, rows, store, warn, sheet: x.sheet };

@@ -355,7 +355,7 @@ table.sch { border-collapse: separate; border-spacing: 0; width: 100%; table-lay
 .sch-lg { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 12px 2px 0; font-size: 13px; color: var(--mute-2); }
 .sch-lg span { display: inline-flex; align-items: center; gap: 6px; } .sch-lg .k { width: 34px; height: 24px; font-size: 11px; }
 @media (min-width: 720px) { .sch .nm { width: 130px; } .month .sch .nm { width: 100px; } }
-@media (min-width: 1000px) { .month .sch thead th:not(.nm), .month .sch .sc { width: 30px; } .month .k { width: 28px; font-size: 10.5px; } .month .sch .tt, .month .sch thead th.tt { width: 48px; } .month .sch thead th.mm { width: 128px; } }
+@media (min-width: 1000px) { .page.sch-pg { max-width: 1280px; } .month .sch thead th:not(.nm), .month .sch .sc { width: 29px; } .month .k { width: 27px; font-size: 10.5px; } .month .sch .tt, .month .sch thead th.tt { width: 48px; } .month .sch thead th.mm { width: 128px; } }
 /* 인사팀 급여 보기: 휴대폰에서 월·연봉까지 한 화면에(12-29) */
 .payview{margin-top:12px}
 @media (max-width:640px){.payview{display:block}.payview .paywrap{padding:12px 6px;margin:0 -8px 12px}.payview .yy{display:none}.payview table.pay{width:100%;min-width:0;font-size:11.5px;letter-spacing:-.04em}.payview table.pay th,.payview table.pay td{padding:7px 2px;white-space:nowrap}.payview table.pay th,.payview table.pay th.job,.payview table.pay td.nm,.payview table.pay tfoot td{white-space:normal;word-break:keep-all}.payview table.pay caption{font-size:15px}}

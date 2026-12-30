@@ -348,6 +348,10 @@
   const hrSeg = on => `<div class="seg hr-seg" role="group"><a href="#/people" aria-pressed="${on === 'people'}">직원</a><a href="#/sched" aria-pressed="${on === 'sched'}">근무 스케줄</a></div>`;
   const schStores = () => S.stores.filter(s => s.salesKey || (s.salesKey === undefined && CFG.STORES.some(c => c[0] === s.id)));
   const schMeta = (sid, ym) => (SC.list || []).find(m => m.storeId === sid && m.ym === ym);
+  const schMonth = () => (SC.view || (innerWidth >= 1000 ? 'month' : 'week')) === 'month';
+  // 한 달 보기는 달력 1일~말일(12-30 과장님): 그 달 날짜가 든 표를 모두 씀(12월 = 11월 표의 12/1~6 + 12월 표). 주간은 올린 표 그대로
+  const schFiles = (sid, ym) => (SC.list || []).filter(m => m.storeId === sid && (schMonth() ? Sched.overlaps(m, ym) : m.ym === ym));
+  const schGot = m => { const c = SC.cur[m.storeId + '|' + m.ym]; return c && c.at === m.at ? c : null; };
   // 처음 여는 달: 오늘이 들어 있는 스케줄이 있으면 그 달(12월 표가 1월 3일까지 가는 식), 없으면 이번 달
   function schFirstYm(sid) { const t = todayKST(), m = (SC.list || []).filter(x => (!sid || x.storeId === sid) && x.from <= t && t <= Sched.addDays(x.from, x.n - 1)).map(x => x.ym).sort(); return m[0] || t.slice(0, 7); }
   const schNav = () => `<div class="ym-nav"><button class="btn sm" data-act="schYm" data-v="-1" aria-label="지난달">‹</button><b>${esc(Sched.ymText(SC.ym))}</b><button class="btn sm" data-act="schYm" data-v="1" aria-label="다음 달">›</button></div>`;
@@ -360,11 +364,14 @@
     }
     try { if (!SC.list) SC.list = (await api('schedList')).list; } catch (e) { return fail(e); }
     if (!here()) return;
-    if (!SC.ym) SC.ym = schFirstYm(sid);
+    if (!SC.ym) SC.ym = sid && schMonth() ? todayKST().slice(0, 7) : schFirstYm(sid);
     if (hq && !sid) return drawSchedAll();
     drawSched(sid);
-    const m = schMeta(sid, SC.ym), k = sid + '|' + SC.ym, c = SC.cur[k];
-    if (m && !(c && c.at === m.at)) { try { const o = await api('schedGet', { storeId: sid, ym: SC.ym }); SC.cur[k] = o.sched; if (here() && k === sid + '|' + SC.ym) drawSched(sid); } catch (e) { fail(e); } }
+    const ym = SC.ym, need = schFiles(sid, ym).filter(m => !schGot(m)); if (!need.length) return;
+    try {
+      await Promise.all(need.map(async m => { SC.cur[sid + '|' + m.ym] = (await api('schedGet', { storeId: sid, ym: m.ym })).sched; }));
+      if (here() && ym === SC.ym) drawSched(sid);
+    } catch (e) { if (ym === SC.ym) fail(e); }
   }
   function drawSchedAll() {
     const L = schStores(), on = L.filter(s => schMeta(s.id, SC.ym)).length;
@@ -373,20 +380,22 @@
       <div class="sheet list" id="schBody">${L.map(s => { const m = schMeta(s.id, SC.ym); return `<a class="row" href="#/sched/${esc(s.id)}"><div class="r-main"><b>${esc(s.name)}</b><small>${m ? `${m.count}명 · ${esc(String(m.at).slice(5, 16))} ${esc(m.by)}` : '아직 없음'}</small></div><span class="badge ${m ? 'b-ok' : 'b-none'}">${m ? '올림' : '안 올림'}</span></a>`; }).join('')}</div></main>`;
   }
   function schView(s, act) {
-    const today = todayKST(), W = Sched.weeks(s), month = (SC.view || (innerWidth >= 1000 ? 'month' : 'week')) === 'month';
+    const today = todayKST(), W = Sched.weeks(s), month = schMonth();
     if (SC.week < 0 || SC.week >= W.length) { const i = W.findIndex(w => w.from <= today && today <= w.to); SC.week = i < 0 ? 0 : i; }
-    return `<div class="seg" role="group"><button data-act="schView" data-v="week" aria-pressed="${!month}">주간</button><button data-act="schView" data-v="month" aria-pressed="${month}">한 달</button></div>
+    return `<div class="seg" role="group"><button data-act="schView" data-v="week" aria-pressed="${!month}">주간</button><button data-act="schView" data-v="month" aria-pressed="${month}">${SC.up ? '파일 전체' : '한 달'}</button></div>
       ${month ? '' : `<div class="wk" role="group">${W.map((w, i) => `<button data-act="schWeek" data-v="${i}" aria-pressed="${i === SC.week}">${i + 1}주<small>${Sched.md(w.from)}~${Sched.md(w.to)}</small></button>`).join('')}</div>`}
       ${Sched.table(s, month ? s.rows[0].d.map((_, i) => i) : W[SC.week].i, today, month)}${Sched.legend(s)}`;
   }
   function drawSched(sid) {
-    const hq = isAdm(), m = schMeta(sid, SC.ym), s = SC.cur[sid + '|' + SC.ym], U = SC.up, y = window.scrollY, sx = (document.querySelector('.sch-wrap.month') || {}).scrollLeft || 0;
-    const month = (SC.view || (innerWidth >= 1000 ? 'month' : 'week')) === 'month', ready = s && m && s.at === m.at && (s.rows || []).length;
+    const hq = isAdm(), month = schMonth(), m = schMeta(sid, SC.ym), F = schFiles(sid, SC.ym), got = F.map(schGot), U = SC.up, y = window.scrollY, at = `${sid}|${SC.ym}|${!!U}`, sx = SC.drawn === at ? (document.querySelector('.sch-wrap.month') || {}).scrollLeft || 0 : 0; SC.drawn = at;  // 달을 넘기면 1일(이번 달은 오늘)부터
+    const s = !F.length || got.includes(null) ? null : month ? Sched.calendar(SC.ym, got) : got[0], ready = s && (s.rows || []).length;
+    const to = x => Sched.addDays(x.from, x.n - 1), used = s && month ? F.filter((_, i) => s.used.includes(got[i])).sort((a, b) => a.from < b.from ? -1 : 1) : F;
     const pick = (t, pri) => `<label class="btn${pri ? ' pri' : ' sm'} file-btn">${t}<input type="file" id="schFile" accept=".xlsx" hidden></label>`;
-    $app.innerHTML = bar(U ? '올리기 전 확인' : '인사행정', storeName(sid), hq ? '#/sched' : '#/') + `<main class="page${month ? ' wide' : ''}">${hq || U ? '' : hrSeg('sched')}<div id="schBody">${U ? schUpHtml(U) : schNav() + (m ? `
-      <div class="sum"><span><b>${Sched.mdLong(m.from)} ~ ${Sched.mdLong(Sched.addDays(m.from, m.n - 1))}</b><small class="mute"> · ${m.count}명</small></span><span class="sp"></span>${pick('다시 올리기')}</div>
-      ${ready ? schView(s) : '<div class="loading">스케줄 불러오는 중…</div>'}
-      <p class="hint">${esc(m.at)} ${esc(m.by)} 올림${isHq() ? ` · <button class="lnk" data-act="schDel" data-id="${esc(sid)}">이 달 스케줄 지우기</button>` : ''}</p>` : `
+    $app.innerHTML = bar(U ? '올리기 전 확인' : '인사행정', storeName(sid), hq ? '#/sched' : '#/') + `<main class="page${month ? ' wide sch-pg' : ''}">${hq || U ? '' : hrSeg('sched')}<div id="schBody">${U ? schUpHtml(U) : schNav() + (F.length ? `
+      <div class="sum"><span><b>${month ? `${Sched.mdLong(SC.ym + '-01')} ~ ${Sched.mdLong(Sched.monthEnd(SC.ym))}` : `${Sched.mdLong(m.from)} ~ ${Sched.mdLong(to(m))}`}</b>${ready ? `<small class="mute"> · ${s.rows.length}명</small>` : ''}</span><span class="sp"></span>${pick(m ? '다시 올리기' : `${+SC.ym.slice(5)}월 올리기`)}</div>
+      ${s && month ? schMiss(s, m) : ''}
+      ${ready ? schView(s) : s ? '<p class="note">이 달에 근무하는 직원이 없습니다.</p>' : '<div class="loading">스케줄 불러오는 중…</div>'}
+      <p class="hint">${used.map(f => `${month ? `${+f.ym.slice(5)}월 표(${Sched.md(f.from)}~${Sched.md(to(f))}) · ` : ''}${esc(f.at)} ${esc(f.by)} 올림`).join('<br>')}${isHq() && m ? `${month ? '<br>' : ' · '}<button class="lnk" data-act="schDel" data-id="${esc(sid)}">${+SC.ym.slice(5)}월 표 지우기</button>` : ''}</p>` : `
       <section class="sheet sch-none"><b>${esc(Sched.ymText(SC.ym))} 스케줄이 없습니다</b><p>본사에서 보낸 「이정 표준 근무스케줄표」 엑셀에 적은 뒤 그 파일을 올려 주세요.</p>${pick('스케줄 엑셀 올리기', true)}</section>`)}</div></main>`;
     const f = document.getElementById('schFile'); if (f) f.onchange = () => { const x = f.files[0]; f.value = ''; if (x) schPick(sid, x); };
     const n = document.getElementById('scYm'); if (n) n.onchange = () => { try { U.p = Sched.parse(U.all[U.no].x, n.value); SC.week = -1; } catch (e) { toast(e.message, true); } drawSched(sid); };
@@ -394,6 +403,12 @@
     const b = document.getElementById('scGo'); if (b) b.onclick = () => schSend(sid, b);
     const w = document.querySelector('.sch-wrap.month'); if (w) { const t = w.querySelector('th.now'); w.scrollLeft = sx || (t ? Math.max(0, t.offsetLeft - 160) : 0); }
     window.scrollTo(0, y);
+  }
+  // 달력에서 표가 없는 날: 어느 달 표를 올리면 채워지는지
+  function schMiss(s, own) {
+    const g = []; s.miss.forEach((v, i) => { if (!v) return; const l = g[g.length - 1]; if (l && l[1] === i - 1) l[1] = i; else g.push([i, i]); });
+    return g.map(([a, b]) => { const x = Sched.addDays(s.from, a), y = Sched.addDays(s.from, b), ym = !own ? s.ym : Sched.addYm(s.ym, x < own.from ? -1 : 1);
+      return `<p class="note">${Sched.mdLong(x)}${a === b ? '은' : ` ~ ${Sched.mdLong(y)}은`} ${+ym.slice(5)}월 표를 올리면 채워집니다.</p>`; }).join('');
   }
   async function schPick(sid, file) {
     try {
@@ -1120,10 +1135,14 @@
     const a = b.dataset.act;
     if (a === 'logout') { if (confirm('로그아웃할까요? 월말 실사·점검 앱도 함께 로그아웃됩니다.')) logout(); }
     else if (a === 'schYm') { SC.ym = Sched.addYm(SC.ym, +b.dataset.v); SC.week = -1; renderSched(route().a); }
-    else if (a === 'schView' || a === 'schWeek') { if (a === 'schView') SC.view = b.dataset.v; else SC.week = +b.dataset.v; const i = document.getElementById('scBy'); if (SC.up && i) SC.up.by = i.value; drawSched(isAdm() ? route().a : S.ses.storeId); }
+    else if (a === 'schView' || a === 'schWeek') { if (a === 'schView') SC.view = b.dataset.v; else SC.week = +b.dataset.v; const i = document.getElementById('scBy'), sid = isAdm() ? route().a : S.ses.storeId; if (SC.up && i) SC.up.by = i.value;
+      if (a === 'schWeek' || SC.up) return drawSched(sid);
+      // 한 달 → 주간: 그 달 표가 아직 없으면 그 달 날짜가 든 표로(1월 초는 12월 표)
+      if (b.dataset.v === 'week' && !schMeta(sid, SC.ym)) { const f = SC.list.find(m => m.storeId === sid && Sched.overlaps(m, SC.ym)); if (f) SC.ym = f.ym; }
+      SC.week = -1; renderSched(route().a); }
     else if (a === 'schCancel') { if (SC.up && !SC.up.busy) { SC.up = null; SC.week = -1; renderSched(route().a); } }
     else if (a === 'schDel') {
-      const id = b.dataset.id, ym = SC.ym; if (!confirm(`${storeName(id)} ${Sched.ymText(ym)} 스케줄을 지울까요?\n지우면 되돌릴 수 없고 매장이 다시 올려야 합니다.`)) return;
+      const id = b.dataset.id, ym = SC.ym, f = schMeta(id, ym); if (!f || !confirm(`${storeName(id)} ${Sched.ymText(ym)} 표(${Sched.md(f.from)}~${Sched.md(Sched.addDays(f.from, f.n - 1))})를 지울까요?\n지우면 되돌릴 수 없고 매장이 다시 올려야 합니다.`)) return;
       b.disabled = true; try { await api('schedDel', { storeId: id, ym }); SC.list = SC.list.filter(m => !(m.storeId === id && m.ym === ym)); delete SC.cur[id + '|' + ym]; toast('지웠습니다.'); renderSched(route().a); } catch (err) { toast(err.message, true); b.disabled = false; }
     }
     else if (a === 'bell') goPend();

@@ -83,6 +83,7 @@
   // ---------- 계산 ----------
   // 그날 일하는 몫. 입사 전·퇴사 뒤는 세지 않음(null)
   function work(row, i) {
+    if (row.w) return row.w[i];  // 이어 붙인 달력 표는 원래 표에서 미리 센 값
     const a = row.d.indexOf('입사'), z = row.d.lastIndexOf('퇴사');
     if ((a >= 0 && i < a && !row.d.slice(0, a).some(Boolean)) || (z >= 0 && i > z)) return null;
     const c = CODES[row.d[i]]; return c ? 1 - c.off : 1;
@@ -96,16 +97,39 @@
   // 월요일에 시작하는 한 주씩: [{i:[칸 번호…], from, to}]
   function weeks(s) { const o = []; for (let i = 0; i < s.n; i++) { const d = addDays(s.from, i); if (!o.length || wdOf(d) === 1) o.push({ i: [], from: d }); const w = o[o.length - 1]; w.i.push(i); w.to = d; } return o; }
 
+  // 달력 한 달(1일~말일, 12-30 과장님): 표준 양식은 12/7~1/3처럼 주 단위로 끊겨 있어 앞뒤 달 표를 이어 붙임.
+  // files = 그 달 날짜가 든 표들. 같은 날이 두 표에 있으면 그 달 표가 먼저. miss = 아무 표에도 없는 날
+  const monthEnd = ym => addDays(addYm(ym, 1) + '-01', -1);
+  const overlaps = (f, ym) => f.from <= monthEnd(ym) && addDays(f.from, f.n - 1) >= ym + '-01';
+  function calendar(ym, files) {
+    const from = ym + '-01', n = +monthEnd(ym).slice(8), all = [...Array(n)].map((_, i) => i);
+    const L = files.filter(f => overlaps(f, ym)).sort((a, b) => (b.ym === ym) - (a.ym === ym) || (a.from < b.from ? 1 : -1));
+    const at = (f, i) => (ms(from) - ms(f.from)) / DAY + i, src = all.map(i => L.find(f => at(f, i) >= 0 && at(f, i) < f.n));
+    const rows = [], used = L.filter(f => src.includes(f));
+    used.forEach(f => {
+      const taken = new Set(), same = (l, r) => l.filter(o => r.n && flat(o.n) === flat(r.n));
+      f.rows.forEach(r => {
+        const w = all.map(i => src[i] === f ? work(r, at(f, i)) : null), d = all.map(i => src[i] === f ? r.d[at(f, i)] : '');
+        if (!w.some(v => v !== null) && !d.some(Boolean)) return;  // 그 달 전에 퇴사했거나 그 달 뒤에 입사
+        // 같은 사람: 이름과 구역이 같은 줄. 구역이 바뀐 사람은 이름이 양쪽에 하나뿐일 때만 이음
+        const c = same(rows, r).filter(o => !taken.has(o)); let o = c.find(x => x.s === r.s); if (!o && same(rows, r).length === 1 && same(f.rows, r).length === 1) o = c[0];
+        if (!o) rows.push(o = { s: r.s, j: r.j, n: r.n, m: r.m, q: src.every(x => x === f) ? r.q : '', d: all.map(() => ''), w: all.map(() => null) });  // 당월휴무는 표 기간 기준이라 표 하나가 한 달을 다 덮을 때만
+        taken.add(o); all.forEach(i => { if (src[i] === f) { o.d[i] = d[i]; o.w[i] = w[i]; } });
+      });
+    });
+    return { ym, from, n, rows, used, miss: src.map(f => !f) };
+  }
+
   // ---------- 표 ----------
   function table(s, idx, today, month) {
     const dates = idx.map(i => addDays(s.from, i)), cls = d => (wdOf(d) === 0 ? ' sun' : wdOf(d) === 6 ? ' sat' : '') + (d === today ? ' now' : '') + (month && wdOf(d) === 1 ? ' mon' : '');
     const cell = (r, i, k) => { const v = r.d[i], c = CODES[v], w = work(r, i); return `<td class="sc${cls(dates[k])}${w === null ? ' none' : ''}">${v ? `<i class="k k-${c ? c.c : 'odd'}" title="${esc(c ? c.t : v)}">${esc(c ? c.s : v)}</i>` : ''}</td>`; };
-    const cnt = (rows, i) => rows.reduce((t, r) => t + (work(r, i) || 0), 0), ext = month ? 3 : 0;
+    const cnt = (rows, i) => s.miss && s.miss[i] ? '–' : num(rows.reduce((t, r) => t + (work(r, i) || 0), 0)), ext = month ? 3 : 0;
     const g = sections(s);
     return `<div class="sch-wrap${month ? ' month' : ''}"><table class="sch"><thead><tr><th class="nm">이름</th>${dates.map(d => `<th class="${cls(d).trim()}">${d.slice(8) === '01' ? md(d) : +d.slice(8)}<small>${WD[wdOf(d)]}</small></th>`).join('')}${month ? '<th class="tt">휴무</th><th class="tt">연차</th><th class="mm">비고</th>' : ''}</tr></thead>
-      ${g.map(x => `<tbody><tr class="sec"><th class="nm">${esc(x.s)} ${x.rows.length}명<small>근무 인원</small></th>${idx.map((i, k) => `<td class="${cls(dates[k]).trim()}">${num(cnt(x.rows, i))}</td>`).join('')}${ext ? '<td colspan="3"></td>' : ''}</tr>
+      ${g.map(x => `<tbody><tr class="sec"><th class="nm">${esc(x.s)} ${x.rows.length}명<small>근무 인원</small></th>${idx.map((i, k) => `<td class="${cls(dates[k]).trim()}">${cnt(x.rows, i)}</td>`).join('')}${ext ? '<td colspan="3"></td>' : ''}</tr>
         ${x.rows.map(r => { const t = totals(r); return `<tr><th class="nm"><b>${esc(r.n || '이름 없음')}</b><small>${esc(r.j)}</small></th>${idx.map((i, k) => cell(r, i, k)).join('')}${month ? `<td class="tt">${num(t.off)}${r.q === '' ? '' : `<small>/${num(r.q)}</small>`}</td><td class="tt">${t.leave ? num(t.leave) : ''}</td><td class="mm">${esc([t.unpaid ? '무급 ' + num(t.unpaid) : '', t.extra ? '휴일근무 ' + num(t.extra) : '', t.etc ? '경조·기타 ' + t.etc : '', r.m].filter(Boolean).join(' · '))}</td>` : ''}</tr>`; }).join('')}</tbody>`).join('')}
-      ${g.length > 1 ? `<tfoot><tr class="sec all"><th class="nm">전체 ${s.rows.length}명<small>근무 인원</small></th>${idx.map((i, k) => `<td class="${cls(dates[k]).trim()}">${num(cnt(s.rows, i))}</td>`).join('')}${ext ? '<td colspan="3"></td>' : ''}</tr></tfoot>` : ''}
+      ${g.length > 1 ? `<tfoot><tr class="sec all"><th class="nm">전체 ${s.rows.length}명<small>근무 인원</small></th>${idx.map((i, k) => `<td class="${cls(dates[k]).trim()}">${cnt(s.rows, i)}</td>`).join('')}${ext ? '<td colspan="3"></td>' : ''}</tr></tfoot>` : ''}
     </table></div>`;
   }
   // 쓰인 표시만 풀이. 빈칸 = 근무
@@ -113,5 +137,5 @@
     const used = Object.keys(CODES).filter(k => s.rows.some(r => r.d.includes(k)));
     return `<p class="sch-lg"><span><i class="k k-blank"></i>빈칸은 근무</span>${used.map(k => `<span><i class="k k-${CODES[k].c}">${CODES[k].s}</i>${CODES[k].t}</span>`).join('')}</p>`;
   }
-  window.Sched = { CODES, parse, readFile, otherStore, work, totals, sections, weeks, table, legend, addYm, addDays, ymText, md, mdLong };
+  window.Sched = { CODES, parse, readFile, otherStore, work, totals, sections, weeks, overlaps, calendar, monthEnd, table, legend, addYm, addDays, ymText, md, mdLong };
 })();

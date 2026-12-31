@@ -302,6 +302,12 @@ table.mini.cmp tfoot td small.rt { color: rgba(255,255,255,.75); }
 @media print { .cmp-how { display: block; } }
 .note.red { border-left-color: #B42318; background: var(--bad-soft); color: var(--bad); }
 
+/* 잔여연차: 스케줄 이름 아래, 본사 기준 넣기 */
+.sch th.nm:has(.lv) { padding-top: 5px; padding-bottom: 5px; } .sch .nm small.lv { color: var(--forest-2); font-weight: 700; } .sch .nm small.lv.neg { color: var(--bad); }
+.lv-pg { padding-bottom: 96px; } .lv-t { font-size: 14px; line-height: 1.55; margin: 0; } .lv-c { font-size: 13.5px; line-height: 1.6; } .lv-c summary { cursor: pointer; font-weight: 700; }
+.lv-r { cursor: text; } .lv-r small { display: block; } .lv-r input { width: 72px; min-height: 42px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-ctl); background: #fff; font-size: 16px; flex: none; text-align: right; font-variant-numeric: tabular-nums; } .lv-r i { font-style: normal; color: var(--mute); font-size: 13px; }
+.lv-r.mod { background: var(--gold-soft); box-shadow: inset 3px 0 0 var(--gold-line); }
+
 /* 인사행정: 근무 스케줄(sched.js) */
 .hr-seg { margin: 0 0 14px; }
 .hr-seg a { flex: 1; text-align: center; padding: 8px; border-radius: 8px; font-size: 14px; font-weight: 600; color: var(--mute-2); }

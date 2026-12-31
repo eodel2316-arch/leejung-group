@@ -194,14 +194,16 @@
 
   function render() {
     requestAnimationFrame(topSync);
-    if (!S.ses) { SC.ed = null; closeSign(); embClear(); return renderLogin(); }
+    if (!S.ses) { SC.ed = null; LV = null; closeSign(); embClear(); return renderLogin(); }
     const r = route();
     if (r.p === 'go' && EMB_DEF[r.a] && !isOps() && !isHr()) return renderEmbed(r.a);
     embHideAll();
     if (isOps() && r.p !== 'pay') return renderHome();
     if (isHr() && r.p === 'go') return renderHome();
     closeSign(); if (SC.ed && !schDirty()) SC.ed = null;
-    if (r.p !== 'sched') { if (SC.ed) toast('저장하지 않은 스케줄 고침이 남아 있습니다. 근무 스케줄로 돌아가 저장해 주세요.', true); SC.up = null; SC.list = null; SC.cur = {}; SC.ym = ''; SC.week = -1; }  // 나갔다 다시 열면 새로 읽음
+    if (r.p !== 'sched') { if (SC.ed) toast('저장하지 않은 스케줄 고침이 남아 있습니다. 근무 스케줄로 돌아가 저장해 주세요.', true); SC.up = null; SC.list = null; SC.cur = {}; SC.lv = null; SC.ym = ''; SC.week = -1; }  // 나갔다 다시 열면 새로 읽음
+    if (r.p === 'leave' && isAdm()) return renderLeave();
+    if (LV && lvEdits().length) toast('저장하지 않은 잔여연차 기준이 남아 있습니다. 「잔여연차 기준」으로 돌아가 저장해 주세요.', true);
     if (r.p === 'people') return renderPeople();
     if (r.p === 'sched') return renderSched(r.a);
     if (r.p === 'p') return renderPerson(r.a);
@@ -345,7 +347,7 @@
     } catch (e) { S.goPend = false; toast(e.message); }
   }
   // ---------- 근무 스케줄(12-29 과장님): 매장·달마다 표준 근무스케줄표 엑셀을 올리고 주간·한 달로 봄 ----------
-  const SC = { ym: '', list: null, cur: {}, view: '', week: -1, up: null, ed: null };
+  const SC = { ym: '', list: null, cur: {}, view: '', week: -1, up: null, ed: null, lv: null };
   const hrSeg = on => `<div class="seg hr-seg" role="group"><a href="#/people" aria-pressed="${on === 'people'}">직원</a><a href="#/sched" aria-pressed="${on === 'sched'}">근무 스케줄</a></div>`;
   const schStores = () => S.stores.filter(s => s.salesKey || (s.salesKey === undefined && CFG.STORES.some(c => c[0] === s.id)));
   const schMeta = (sid, ym) => (SC.list || []).find(m => m.storeId === sid && m.ym === ym);
@@ -379,6 +381,7 @@
     if (SC.ed && SC.ed.sid === sid && !SC.ym) { SC.ym = SC.ed.ym; toast('저장하지 않은 고침을 이어서 보여 드립니다.'); }
     if (!SC.ym) SC.ym = sid && schMonth() ? todayKST().slice(0, 7) : schFirstYm(sid);
     if (hq && !sid) return drawSchedAll();
+    if (!SC.lv || SC.lv.sid !== sid) loadLeave(sid);
     drawSched(sid);
     const ym = SC.ym, need = schFiles(sid, ym).filter(m => !schGot(m)); if (!need.length) return;
     try {
@@ -386,28 +389,42 @@
       if (here() && ym === SC.ym) drawSched(sid);
     } catch (e) { if (ym === SC.ym) fail(e); }
   }
+  // 잔여연차(12-30 과장님): 그 매장 직원의 기준일·남은 일수와 표마다의 연차 칸을 한 번 받아 둠. 못 받아도 스케줄은 그대로 보임
+  async function loadLeave(sid) {
+    const L = SC.lv = { sid, got: null }; try { L.got = await api('leaveGet', { storeId: sid }); } catch (e) { L.err = /알 수 없는 요청/.test(e.message) ? '' : e.message; }
+    if (SC.lv !== L || !S.ses || route().p !== 'sched' || (isAdm() ? route().a : S.ses.storeId) !== sid || !SC.list || SC.up) return;
+    if (!document.querySelector('.ed-bar input:focus, .ed-bar select:focus')) drawSched(sid);
+  }
+  // 이미 받아 둔 표·고치는 중인 표는 그 내용으로 셈(칸을 연차로 바꾸면 바로 줄어듦)
+  function schLeave(sid, s) {
+    const g = SC.lv && SC.lv.sid === sid && SC.lv.got; if (!g) return null;
+    const T = (SC.list || []).filter(m => m.storeId === sid).map(m => { const f = (SC.ed && SC.ed.sid === sid && SC.ed.files[m.ym]) || schRaw(m); return f ? { ym: m.ym, from: m.from, n: m.n, u: Sched.leaveUses(f.rows) } : g.tables.find(t => t.ym === m.ym) || { ym: m.ym, from: m.from, n: m.n, u: [] }; });
+    const end = Sched.addDays(s.from, s.n - 1), B = Sched.leaveBook(g.people, g.base, T), all = s.rows.filter(r => r.n).map(r => B.of(r.n, end)), ds = all.map(x => x.d).filter(Boolean).sort();
+    const on = all.filter(x => x.v !== null).length, no = all.filter(x => !x.d).length, gap = on ? B.gaps(Sched.addDays(ds[0], 1), end) : [], day = d => Sched.mdLong(d);
+    return { of: r => r.n ? B.of(r.n, end).v : null, hint: `${on ? `「잔여」는 ${day(end)}까지 스케줄에 적힌 연차·반차를 뺀 남은 연차입니다.` : ds.length ? `잔여연차는 ${day(ds[0])} 뒤부터 나옵니다.` : ''}${gap.length ? ` ${gap.map(([a, b]) => a === b ? day(a) : `${day(a)} ~ ${day(b)}`).join(', ')}은 앱에 스케줄이 없어 그동안 쓴 연차가 빠지지 않았습니다.` : ''}${no ? ` 잔여연차 기준이 없는 직원 ${no}명은 표시하지 않습니다.${isAdm() ? ' <a class="lk" href="#/leave">기준 넣기</a>' : ''}` : ''}` };
+  }
   function drawSchedAll() {
     const L = schStores(), on = L.filter(s => schMeta(s.id, SC.ym)).length;
     $app.innerHTML = bar('인사행정', '전 매장', '#/') + `<main class="page">${hrSeg('sched')}${schNav()}
-      <div class="sum"><span>올린 매장 <b>${on}</b> / ${L.length}곳</span></div>
+      <div class="sum"><span>올린 매장 <b>${on}</b> / ${L.length}곳</span><span class="sp"></span><a class="btn sm" href="#/leave">잔여연차 기준</a></div>
       <div class="sheet list" id="schBody">${L.map(s => { const m = schMeta(s.id, SC.ym); return `<a class="row" href="#/sched/${esc(s.id)}"><div class="r-main"><b>${esc(s.name)}</b><small>${m ? `${m.count}명 · ${esc(String(m.at).slice(5, 16))} ${esc(m.by)}` : '아직 없음'}</small></div><span class="badge ${m ? 'b-ok' : 'b-none'}">${m ? '올림' : '안 올림'}</span></a>`; }).join('')}</div></main>`;
   }
-  function schView(s, act) {
+  function schView(s, act, lv) {
     const today = todayKST(), W = Sched.weeks(s), month = schMonth();
     if (SC.week < 0 || SC.week >= W.length) { const i = W.findIndex(w => w.from <= today && today <= w.to); SC.week = i < 0 ? 0 : i; }
     return `<div class="seg" role="group"><button data-act="schView" data-v="week" aria-pressed="${!month}">주간</button><button data-act="schView" data-v="month" aria-pressed="${month}">${SC.up ? '파일 전체' : '한 달'}</button></div>
       ${month ? '' : `<div class="wk" role="group">${W.map((w, i) => `<button data-act="schWeek" data-v="${i}" aria-pressed="${i === SC.week}">${i + 1}주<small>${Sched.md(w.from)}~${Sched.md(w.to)}</small></button>`).join('')}</div>`}
-      ${Sched.table(s, month ? s.rows[0].d.map((_, i) => i) : W[SC.week].i, today, month, act)}${Sched.legend(s)}`;
+      ${Sched.table(s, month ? s.rows[0].d.map((_, i) => i) : W[SC.week].i, today, month, act, lv)}${Sched.legend(s)}`;
   }
   function drawSched(sid) {
     const hq = isAdm(), month = schMonth(), m = schMeta(sid, SC.ym), F = schFiles(sid, SC.ym), got = F.map(schGot), U = SC.up, E = !U && SC.ed && SC.ed.sid === sid ? SC.ed : null, y = window.scrollY, at = `${sid}|${SC.ym}|${!!U}`, sx = SC.drawn === at ? (document.querySelector('.sch-wrap.month') || {}).scrollLeft || 0 : 0; SC.drawn = at;  // 달을 넘기면 1일(이번 달은 오늘)부터
-    const s = !F.length || got.includes(null) ? null : month ? Sched.calendar(SC.ym, got) : got[0], ready = s && (s.rows || []).length;
+    const s = !F.length || got.includes(null) ? null : month ? Sched.calendar(SC.ym, got) : got[0], ready = s && (s.rows || []).length, lv = ready && !U ? schLeave(sid, s) : null;
     const to = x => Sched.addDays(x.from, x.n - 1), used = s && month ? F.filter((_, i) => s.used.includes(got[i])).sort((a, b) => a.from < b.from ? -1 : 1) : F;
     const pick = (t, pri) => `<label class="btn${pri ? ' pri' : ' sm'} file-btn">${t}<input type="file" id="schFile" accept=".xlsx" hidden></label>`;
     $app.innerHTML = bar(U ? '올리기 전 확인' : E ? '스케줄 고치기' : '인사행정', storeName(sid), hq ? '#/sched' : '#/') + `<main class="page${month ? ' wide sch-pg' : ''}${E ? ' sch-eding' : ''}">${hq || U || E ? '' : hrSeg('sched')}<div id="schBody">${U ? schUpHtml(U) : (E ? `<h2 class="sch-edt">${esc(Sched.ymText(SC.ym))}</h2>` : schNav()) + (F.length ? `
       <div class="sum"><span><b>${month ? `${Sched.mdLong(SC.ym + '-01')} ~ ${Sched.mdLong(Sched.monthEnd(SC.ym))}` : `${Sched.mdLong(m.from)} ~ ${Sched.mdLong(to(m))}`}</b>${ready ? `<small class="mute"> · ${s.rows.length}명</small>` : ''}</span><span class="sp"></span>${E ? (m ? '<button class="btn sm" data-act="schAdd">직원 추가</button>' : '') : `<span class="sch-acts">${ready ? '<button class="btn sm" data-act="schEdit">고치기</button><button class="btn sm" data-act="schSign">서명표 출력</button>' : ''}${pick(m ? '다시 올리기' : `${+SC.ym.slice(5)}월 올리기`)}</span>`}</div>
       ${s && month ? schMiss(s, m) : ''}
-      ${ready ? schView(s, E && schEdView(E)) : s ? '<p class="note">이 달에 근무하는 직원이 없습니다.</p>' : '<div class="loading">스케줄 불러오는 중…</div>'}
+      ${ready ? schView(s, E && schEdView(E), lv && lv.of) + (lv && lv.hint ? `<p class="hint lv-h">${lv.hint}</p>` : SC.lv && SC.lv.err ? '<p class="hint lv-h">잔여연차를 불러오지 못했습니다. 화면을 새로 열어 주세요.</p>' : '') : s ? '<p class="note">이 달에 근무하는 직원이 없습니다.</p>' : '<div class="loading">스케줄 불러오는 중…</div>'}
       <p class="hint">${used.map(f => `${month ? `${+f.ym.slice(5)}월 표(${Sched.md(f.from)}~${Sched.md(to(f))}) · ` : ''}${esc(f.at)} ${esc(f.by)} 저장`).join('<br>')}${isHq() && m && !E ? `${month ? '<br>' : ' · '}<button class="lnk" data-act="schDel" data-id="${esc(sid)}">${+SC.ym.slice(5)}월 표 지우기</button>` : ''}</p>` : `
       <section class="sheet sch-none"><b>${esc(Sched.ymText(SC.ym))} 스케줄이 없습니다</b><p>본사에서 보낸 「이정 표준 근무스케줄표」 엑셀에 적은 뒤 그 파일을 올려 주세요.</p>${pick('스케줄 엑셀 올리기', true)}</section>`)}</div></main>${E ? schEdBar(E) : ''}`;
     if (E) { E.shown = s; schEdHook(sid, E); }
@@ -456,6 +473,49 @@
     } catch (e) { U.busy = false; toast(e.message, true); b.disabled = false; b.textContent = t; }
   }
 
+  // ---------- 잔여연차 기준(12-30 과장님): 본사·인사팀이 「기준일에 남은 일수」를 넣음. 연차대장 엑셀을 부르면 저절로 채워지고, 저장해야 들어감 ----------
+  let LV = null;  // { people, base, d:기준일, store, man:{인원ID:적은 글}, led, fill:{인원ID:일수}, check, file, busy }
+  const lvEdits = () => { const o = Object.assign({}, LV.fill, LV.man); return Object.keys(o).filter(id => { const b = LV.base[id], v = String(o[id]).trim(); return v === '' ? !!b : !b || b.v !== Number(v) || b.d !== LV.d; }).map(id => ({ pid: id, d: LV.d, v: String(o[id]).trim() === '' ? '' : Number(o[id]) })); };
+  const lvFill = () => { LV.fill = {}; LV.check = []; if (LV.led) { const m = Sched.matchLedger(LV.led, LV.people, LV.d); LV.fill = m.got; LV.check = m.check; } };
+  async function renderLeave() {
+    const here = () => S.ses && route().p === 'leave';
+    $app.innerHTML = bar('잔여연차 기준', '전 매장', '#/sched') + '<main class="page"><div class="loading">불러오는 중…</div></main>';
+    try {
+      const [p, b] = await Promise.all([api('people', { storeId: '' }), api('leaveList')]); if (!here()) return;
+      const ids = new Set(schStores().map(s => s.id)), L = LV || { d: Sched.addDays(todayKST().slice(0, 7) + '-01', -1), store: '', man: {}, fill: {}, check: [], led: null };
+      L.people = p.people.filter(x => x.state !== '퇴사' && ids.has(x.storeId)); L.base = b.base; LV = L; lvFill(); drawLeave();
+    } catch (e) { if (here()) $app.querySelector('.page').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  }
+  function drawLeave() {
+    const y = window.scrollY, L = LV, st = schStores(), has = p => !!Sched.leaveStart(p, L.base[p.id]), none = L.people.filter(p => !has(p)).length, name = id => { const p = L.people.find(x => x.id === id); return p ? `${storeName(p.storeId)} ${p.name}` : ''; };
+    const row = p => { const b = L.base[p.id], v = p.id in L.man ? L.man[p.id] : p.id in L.fill ? L.fill[p.id] : b ? b.v : '';
+      return `<label class="row lv-r"><span class="r-main"><b>${esc(p.name)}</b><small>${esc(p.job)} · 입사 ${esc(p.join || '-')}</small><small>${b ? `지금 기준 ${esc(b.d.slice(5).replace('-', '/'))} 남은 ${Sched.num(b.v)}일 · ${esc(b.by)}` : has(p) ? '입사일부터 앱이 셈' : '기준 없음'}</small></span><input type="text" inputmode="text" data-lv="${esc(p.id)}" value="${esc(v)}" maxlength="5" aria-label="${esc(p.name)} 남은 연차" autocomplete="off"><i>일</i></label>`; };
+    $app.innerHTML = bar('잔여연차 기준', '전 매장', '#/sched') + `<main class="page lv-pg">
+      <section class="sheet form"><p class="lv-t">기준일까지 쓴 연차를 뺀 <b>남은 일수</b>를 넣습니다. 그 뒤로는 앱이 스케줄의 연차·반차를 빼고, 입사일에 맞춰 새로 생기는 연차를 더합니다.</p>
+        <label class="fl">기준일 <small>이 날까지 쓴 연차가 빠진 숫자</small><input type="date" id="lvD" value="${esc(L.d)}" max="${todayKST()}"></label>
+        <label class="btn file-btn">연차대장 엑셀 불러오기<input type="file" id="lvFile" accept=".xlsx" hidden></label>
+        ${L.led ? `<p class="note gold">「${esc(L.file)}」에서 ${Object.keys(L.fill).length}명을 채웠습니다. 아직 저장 전입니다.</p>${L.check.length ? `<details class="lv-c"><summary>직접 확인할 사람 ${L.check.length}명</summary><p>${L.check.map(c => `${esc(name(c.pid))} — ${c.why}(대장 ${esc(c.join || '-')})${c.v === null ? '' : `, 대장으로는 ${Sched.num(c.v)}일`}`).join('<br>')}</p></details>` : ''}` : ''}</section>
+      <label class="fl inline">매장<select id="lvS"><option value="">전 매장</option>${st.map(s => `<option value="${esc(s.id)}"${L.store === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+      <div class="sum"><span>직원 <b>${L.people.length}</b>명${none ? ` · 기준 없음 <b>${none}</b>명` : ''}</span></div>
+      ${st.filter(s => !L.store || s.id === L.store).map(s => { const l = L.people.filter(p => p.storeId === s.id); return l.length ? `<h3 class="grp">${esc(s.name)} <small>${l.length}</small></h3><div class="sheet list">${l.map(row).join('')}</div>` : ''; }).join('')}</main>
+      <div class="ed-bar lv-bar"><div class="ed-b"><button class="btn" data-act="lvNo">되돌리기</button><input id="lvBy" value="${esc(L.by == null ? byName() : L.by)}" maxlength="20" placeholder="넣는 사람" aria-label="넣는 사람" autocomplete="off"><button class="btn pri" data-act="lvSave"></button></div></div>`;
+    const mark = () => { const e = lvEdits(), on = new Set(e.map(x => x.pid)), g = document.querySelector('[data-act="lvSave"]'); g.disabled = !e.length || L.busy; g.textContent = L.busy ? '저장 중…' : e.length ? `저장 (${e.length}명)` : '저장'; document.querySelector('[data-act="lvNo"]').disabled = !L.led && !Object.keys(L.man).length; document.querySelectorAll('[data-lv]').forEach(i => i.closest('.row').classList.toggle('mod', on.has(i.dataset.lv))); };
+    document.querySelectorAll('[data-lv]').forEach(i => { i.oninput = () => { L.man[i.dataset.lv] = i.value; mark(); }; });
+    document.getElementById('lvBy').oninput = e => { L.by = e.target.value; };
+    document.getElementById('lvS').onchange = e => { L.store = e.target.value; drawLeave(); };
+    document.getElementById('lvD').onchange = e => { if (!e.target.value || e.target.value > todayKST()) { e.target.value = L.d; return toast('기준일은 오늘이거나 지난 날짜여야 합니다.'); } L.d = e.target.value; lvFill(); drawLeave(); };
+    document.getElementById('lvFile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { L.led = Sched.parseLedger(await G.readXlsx(await f.arrayBuffer())); L.file = f.name; lvFill(); if (LV === L && route().p === 'leave') drawLeave(); } catch (err) { toast(err.message, true); } };
+    mark(); window.scrollTo(0, y);
+  }
+  async function lvSave() {
+    const L = LV, rows = lvEdits(), by = needBy(document.getElementById('lvBy')); if (!by || L.busy) return;
+    const bad = rows.find(r => r.v !== '' && !(r.v >= -50 && r.v <= 100 && Number.isInteger(r.v * 2))); if (bad) return toast(`${(L.people.find(p => p.id === bad.pid) || {}).name || ''} 님의 남은 일수를 0.5일 단위 숫자로 넣어 주세요.`, true);
+    const cut = rows.filter(r => r.v === '').length; if (!confirm(`${Sched.mdLong(L.d)} 기준으로 ${rows.length}명의 잔여연차를 저장할까요?${cut ? `\n빈칸으로 둔 ${cut}명은 기준이 지워집니다.` : ''}`)) return;
+    L.busy = true; L.by = by; drawLeave();
+    try { const o = await api('leavePut', { rows, by }); L.base = o.base; L.man = {}; L.led = null; lvFill(); toast(`${rows.length}명의 잔여연차 기준을 저장했습니다.`); } catch (e) { toast(e.message, true); }
+    L.busy = false; if (LV === L && S.ses && route().p === 'leave') drawLeave();
+  }
+
   // ---------- 앱에서 고치기(12-30 과장님) ----------
   // 한 달 보기에서는 앞뒤 달 표의 칸도 고칠 수 있음(12/1~6은 11월 표). 저장할 때 바뀐 표만 통째로 다시 저장(schedPut)
   const schOut = r => ({ s: r.s, j: r.j, n: r.n, q: r.q, d: r.d, m: r.m });
@@ -497,7 +557,7 @@
     } catch (e) { E.busy = false; toast(e.message, true); }
     if (S.ses && route().p === 'sched') renderSched(isAdm() ? route().a : '');
   }
-  window.addEventListener('beforeunload', e => { if (schDirty()) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', e => { if (schDirty() || (LV && lvEdits().length)) { e.preventDefault(); e.returnValue = ''; } });
   // ---------- 월 마감 서명표(12-30 과장님): 미리 보고 인쇄. 같은 화면에서 인쇄해 팝업이 막히는 일이 없음 ----------
   function closeSign() { document.querySelectorAll('.sg-view, #sgCss').forEach(e => e.remove()); document.body.classList.remove('signing'); }
   async function openSign(sid, b) {
@@ -1215,6 +1275,8 @@
       if (b.dataset.v === 'week' && !schMeta(sid, SC.ym)) { const f = SC.list.find(m => m.storeId === sid && Sched.overlaps(m, SC.ym)); if (f) SC.ym = f.ym; }
       SC.week = -1; renderSched(route().a); }
     else if (a === 'schEdit') { const sid = isAdm() ? route().a : S.ses.storeId; if (SC.ed && schDirty() && !confirm(`${storeName(SC.ed.sid)} 스케줄에 저장하지 않은 고침이 있습니다. 버리고 새로 고칠까요?`)) return; SC.ed = { sid, ym: SC.ym, files: {}, sel: null, who: null, by: null }; drawSched(sid); }
+    else if (a === 'lvSave') lvSave();
+    else if (a === 'lvNo') { if (LV && !LV.busy && confirm('저장하지 않은 숫자를 모두 버릴까요?')) { LV.man = {}; LV.led = null; lvFill(); drawLeave(); } }
     else if (a === 'schSign') openSign(isAdm() ? route().a : S.ses.storeId, b);
     else if (a === 'signClose') closeSign();
     else if (a === 'signPrint') window.print();
@@ -1273,7 +1335,7 @@
       if (v && v !== MYVER) { NEWVER = v; verBar(); }
     } catch (e) {}
   }
-  const verBusy = () => SAL.open || route().p === 'go' || route().p === 'join' || route().p === 'acct' || !!SC.up || !!SC.ed || !!document.querySelector('.sg-view') || !!document.querySelector('input:focus, textarea:focus, select:focus, #payEditBox form');
+  const verBusy = () => SAL.open || route().p === 'go' || route().p === 'join' || route().p === 'acct' || route().p === 'leave' || !!(LV && lvEdits().length) || !!SC.up || !!SC.ed || !!document.querySelector('.sg-view') || !!document.querySelector('input:focus, textarea:focus, select:focus, #payEditBox form');
   function verGo() { location.replace(location.pathname + '?r=' + encodeURIComponent(NEWVER) + location.hash); }
   function verBar() {
     if (!NEWVER) return;

@@ -127,14 +127,15 @@
   // ---------- 표 ----------
   // ed(고치는 중) = { on: 지금 고른 칸인지, mod: 바뀐 칸인지, who: 고른 줄인지 }
   const srcOf = (s, r, i) => r.src ? r.src[i] : { f: s, r, i }, refsOf = (s, r) => r.refs || [{ f: s, r }];
-  function table(s, idx, today, month, ed) {
+  function table(s, idx, today, month, ed, lv) {  // lv(직원 줄) = 잔여연차 일수, 모르면 null
+    const left = r => { const v = lv ? lv(r) : null; return v == null ? '' : `<small class="lv${v < 0 ? ' neg' : ''}">잔여 ${num(v)}</small>`; };
     const dates = idx.map(i => addDays(s.from, i)), cls = d => (wdOf(d) === 0 ? ' sun' : wdOf(d) === 6 ? ' sat' : '') + (d === today ? ' now' : '') + (month && wdOf(d) === 1 ? ' mon' : '');
     const cell = (r, i, k) => { const v = r.d[i], c = CODES[v], w = work(r, i); const o = ed && srcOf(s, r, i); return `<td class="sc${cls(dates[k])}${w === null ? ' none' : ''}${o && ed.mod(o) ? ' mod' : ''}${o && ed.on(o) ? ' pick' : ''}"${ed ? ` data-act="schCell" data-r="${s.rows.indexOf(r)}" data-i="${i}"` : ''}>${v ? `<i class="k k-${c ? c.c : 'odd'}" title="${esc(c ? c.t : v)}">${esc(c ? c.s : v)}</i>` : ''}</td>`; };
     const cnt = (rows, i) => s.miss && s.miss[i] ? '–' : num(rows.reduce((t, r) => t + (work(r, i) || 0), 0)), ext = month ? 3 : 0;
     const g = sections(s);
     return `<div class="sch-wrap${month ? ' month' : ''}"><table class="sch"><thead><tr><th class="nm">이름</th>${dates.map(d => `<th class="${cls(d).trim()}">${d.slice(8) === '01' ? md(d) : +d.slice(8)}<small>${WD[wdOf(d)]}</small></th>`).join('')}${month ? '<th class="tt">휴무</th><th class="tt">연차</th><th class="mm">비고</th>' : ''}</tr></thead>
       ${g.map(x => `<tbody><tr class="sec"><th class="nm">${esc(x.s)} ${x.rows.length}명<small>근무 인원</small></th>${idx.map((i, k) => `<td class="${cls(dates[k]).trim()}">${cnt(x.rows, i)}</td>`).join('')}${ext ? '<td colspan="3"></td>' : ''}</tr>
-        ${x.rows.map(r => { const t = totals(r); return `<tr><th class="nm${ed && ed.who(s, r) ? ' pick' : ''}"${ed ? ` data-act="schWho" data-r="${s.rows.indexOf(r)}"` : ''}><b>${esc(r.n || '이름 없음')}</b><small>${esc(r.j)}</small></th>${idx.map((i, k) => cell(r, i, k)).join('')}${month ? `<td class="tt">${num(t.off)}${r.q === '' ? '' : `<small>/${num(r.q)}</small>`}</td><td class="tt">${t.leave ? num(t.leave) : ''}</td><td class="mm">${esc([t.unpaid ? '무급 ' + num(t.unpaid) : '', t.extra ? '휴일근무 ' + num(t.extra) : '', t.etc ? '경조·기타 ' + t.etc : '', r.m].filter(Boolean).join(' · '))}</td>` : ''}</tr>`; }).join('')}</tbody>`).join('')}
+        ${x.rows.map(r => { const t = totals(r); return `<tr><th class="nm${ed && ed.who(s, r) ? ' pick' : ''}"${ed ? ` data-act="schWho" data-r="${s.rows.indexOf(r)}"` : ''}><b>${esc(r.n || '이름 없음')}</b><small>${esc(r.j)}</small>${left(r)}</th>${idx.map((i, k) => cell(r, i, k)).join('')}${month ? `<td class="tt">${num(t.off)}${r.q === '' ? '' : `<small>/${num(r.q)}</small>`}</td><td class="tt">${t.leave ? num(t.leave) : ''}</td><td class="mm">${esc([t.unpaid ? '무급 ' + num(t.unpaid) : '', t.extra ? '휴일근무 ' + num(t.extra) : '', t.etc ? '경조·기타 ' + t.etc : '', r.m].filter(Boolean).join(' · '))}</td>` : ''}</tr>`; }).join('')}</tbody>`).join('')}
       ${g.length > 1 ? `<tfoot><tr class="sec all"><th class="nm">전체 ${s.rows.length}명<small>근무 인원</small></th>${idx.map((i, k) => `<td class="${cls(dates[k]).trim()}">${cnt(s.rows, i)}</td>`).join('')}${ext ? '<td colspan="3"></td>' : ''}</tr></tfoot>` : ''}
     </table></div>`;
   }
@@ -169,5 +170,63 @@
       <tbody>${p.map(g => g.rows.map((x, k) => row(x, k, g)).join('')).join('')}</tbody></table>
       <footer><p class="lg">빈칸 = 근무${used.map(k => ` · ${CODES[k].s} = ${CODES[k].t}`).join('')}${gone ? ' · – = 입사 전·퇴사 뒤 또는 표가 없는 날' : ''}</p><div><p><b>위 근무 내용이 실제와 같음을 확인하고 서명합니다.</b><small>${esc(note || '')}</small></p><p class="mgr">확인일 <i></i>년 <i></i>월 <i></i>일<span>점장 <i class="l"></i>(서명)</span></p></div></footer></section>`).join('');
   }
-  window.Sched = { srcOf, refsOf, marks, markName, signPages, CODES, parse, readFile, otherStore, work, totals, sections, weeks, overlaps, calendar, monthEnd, table, legend, addYm, addDays, ymText, md, mdLong };
+  // ---------- 잔여연차(12-30 과장님 「스케줄 옆에 잔여연차 표기」): 입사일 기준(12-14 과장님) ----------
+  // 남은 일수 = 기준일에 남은 일수 + 그 뒤 새로 생긴 연차 - 그 뒤 스케줄에 적힌 연차·반차. 해가 바뀌어도 남은 것·더 쓴 것을 그대로 이어 셈(한비자 대장의 이월과 같음)
+  const nameKey = s => flat(s).replace(/[(（][^)）]*[)）]?/g, '').replace(/[*＊]+$/, '');
+  const addMonths = (d, k) => { const m = addYm(d.slice(0, 7), k), e = monthEnd(m), x = m + d.slice(7); return x > e ? e : x; };
+  // a 다음 날부터 b까지 생기는 연차: 첫해는 달마다 1일(11번), 1년이 되면 15일, 그 뒤 2년마다 1일씩 더해 25일까지
+  function grants(join, a, b) {
+    let t = 0; if (!/^\d{4}-\d\d-\d\d$/.test(join || '')) return 0;
+    for (let k = 1; k <= 11; k++) { const d = addMonths(join, k); if (d > a && d <= b) t++; }
+    for (let y = 1; y <= 60; y++) { const d = addMonths(join, 12 * y); if (d > b) break; if (d > a) t += Math.min(25, 15 + Math.floor((y - 1) / 2)); }
+    return t;
+  }
+  // 기준을 넣지 않아도 처음부터 셀 수 있는 사람: 스케줄을 앱에 올리기 시작한 달부터 들어온 종일 직원
+  const LV_FROM = '2026-12-01';
+  const leaveStart = (p, b) => b ? b : p.join >= LV_FROM && p.shift === '종일' && !/P\.?T/i.test(p.job) ? { d: addDays(p.join, -1), v: 0 } : null;
+  // tables = [{ ym, from, n, u:[[이름, 몇 번째 날, 일수]] }]. 같은 날이 두 표에 있으면 그 달 표가 먼저(calendar 와 같음)
+  function leaveBook(people, base, tables) {
+    const owner = d => tables.filter(f => f.from <= d && d <= addDays(f.from, f.n - 1)).sort((a, b) => (b.ym === d.slice(0, 7)) - (a.ym === d.slice(0, 7)) || (a.from < b.from ? 1 : -1))[0];
+    const uses = {}; tables.forEach(f => f.u.forEach(([n, i, v]) => { const d = addDays(f.from, i); if (owner(d) === f) (uses[nameKey(n)] = uses[nameKey(n)] || []).push([d, v]); }));
+    const who = n => { const k = nameKey(n), l = k ? people.filter(p => nameKey(p.name) === k) : [], on = l.filter(p => p.state !== '퇴사'), c = on.length ? on : l; return c.length === 1 ? c[0] : null; };
+    // { v: 일수 | null, d: 기준일 }. 이름이 인원현황에 없거나 둘이면 null
+    const of = (n, end) => { const p = who(n), b = p && leaveStart(p, base[p.id]); if (!b) return { v: null }; if (end < b.d) return { v: null, d: b.d };
+      const z = p.leave && p.leave < end ? p.leave : end; return { v: b.v + grants(p.join, b.d, z) - (uses[nameKey(n)] || []).reduce((t, [d, v]) => t + (d > b.d && d <= end ? v : 0), 0), d: b.d }; };
+    // from 부터 to 까지 표가 없는 날 묶음
+    const gaps = (from, to) => { const g = []; for (let d = from; d <= to; d = addDays(d, 1)) if (!owner(d)) { const l = g[g.length - 1]; if (l && addDays(l[1], 1) === d) l[1] = d; else g.push([d, d]); } return g; };
+    return { of, gaps };
+  }
+  const leaveUses = rows => rows.flatMap(r => r.d.map((v, i) => v === '연차' ? [r.n, i, 1] : v === '반차' ? [r.n, i, .5] : null).filter(Boolean));
+  // 한비자 「연차관리대장」 엑셀 → [{ n, join, rows:[{ y:근속년수, start, gen:발생, carry:이월, used, days:['11/13'] }] }]
+  function parseLedger(x) {
+    let hr = 0; const col = {}; for (let r = 1; r <= Math.min(12, x.maxR) && !hr; r++) { const h = {}; for (let c = 1; c <= x.maxC; c++) { const t = flat(x.get(c, r)); if (t && !h[t]) h[t] = c; } if (h['성명'] && h['발생연차'] && h['사용일수']) { hr = r; Object.assign(col, h); } }
+    if (!hr || !['입사일', '연차발생일', '근속년수', '이월추가', '사용기간'].every(k => col[k])) throw new Error('연차관리대장 양식이 아닙니다. 「성명 · 입사일 · 발생연차 · 이월추가 · 사용일수」 칸이 있는 엑셀을 넣어 주세요.');
+    const n = v => Number(String(v == null ? '' : v).trim()) || 0, out = []; let p = null;
+    for (let r = hr + 1; r <= x.maxR; r++) {
+      const g = k => x.get(col[k], r), nm = one(g('성명')); if (nm) out.push(p = { n: nm, join: G.xlDate(g('입사일')), rows: [] });
+      if (!p || (g('발생연차') == null && g('연차발생일') == null)) continue;
+      const y = n(g('근속년수')), days = []; for (let c = col['사용기간'] + 1; c < (col['분할사용'] || col['사용일수']); c++) { const t = flat(x.get(c, r)); if (/^\d{1,2}\/\d{1,2}$/.test(t)) days.push(t); }
+      p.rows.push({ y, start: y ? G.xlDate(g('연차발생일')) : p.join, gen: n(g('발생연차')), carry: n(g('이월추가')), used: n(g('사용일수')), days });
+    }
+    if (!out.length) throw new Error('연차관리대장에 직원이 없습니다.');
+    return out;
+  }
+  // 대장 한 사람 → 기준일에 남은 일수. 첫해 발생은 대장에 늦게 적힌 사람이 많아 입사일로 다시 셈. 기준일 뒤에 입사했으면 null
+  function ledgerLeft(p, at) {
+    const L = p.rows.filter(r => r.start && r.start <= at), r = L[L.length - 1]; if (!r || !p.join) return null;
+    const next = addMonths(p.join, 12), first = !r.y, upto = first ? addDays(next, -1) : r.start;
+    const late = r.days.filter(t => { const [m, d] = t.split('/').map(Number), y = +r.start.slice(0, 4), k = y + '-' + pad(m) + '-' + pad(d), day = k < r.start ? (y + 1) + k.slice(4) : k; return day > at; }).length;
+    return (first ? grants(p.join, p.join, at < upto ? at : upto) : r.gen) + r.carry - (r.used - late) + grants(p.join, upto, at);
+  }
+  // 대장 ↔ 앱 직원: 이름이 같고 입사일이 한 달 안으로 같은 사람만. 나머지는 사람이 보고 넣도록 돌려줌
+  function matchLedger(led, people, at) {
+    const live = people.filter(p => p.state !== '퇴사'), got = {}, check = [], near = (a, b) => a && b && Math.abs(ms(a) - ms(b)) <= 31 * DAY;
+    led.forEach(l => {
+      const same = live.filter(p => nameKey(p.name) === nameKey(l.n)); if (!same.length) return;  // 본사 직원·퇴사자
+      const c = same.filter(p => near(p.join, l.join)), v = ledgerLeft(l, at);
+      if (c.length === 1 && !(c[0].id in got)) { if (v !== null) got[c[0].id] = v; } else same.forEach(p => check.push({ pid: p.id, join: l.join, v, why: c.length ? '같은 이름이 둘' : '입사일이 다름' }));
+    });
+    return { got, check: check.filter(c => !(c.pid in got)) };
+  }
+  window.Sched = { nameKey, grants, leaveStart, leaveBook, leaveUses, parseLedger, ledgerLeft, matchLedger, num, srcOf, refsOf, marks, markName, signPages, CODES, parse, readFile, otherStore, work, totals, sections, weeks, overlaps, calendar, monthEnd, table, legend, addYm, addDays, ymText, md, mdLong };
 })();

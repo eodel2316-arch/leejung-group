@@ -1,4 +1,4 @@
-// 근무 스케줄(12-29 과장님): 「이정 표준 근무스케줄표」 엑셀을 이 화면 안에서 읽고, 읽은 내용만 올린다(원본 파일은 올리지 않음).
+// 근무 스케줄(12-29 과장님): 「이정 표준 근무스케줄표」 엑셀을 이 화면 안에서 읽어 올린다. 12-31부터 스케줄 시트만 떼어 보관도 한다(schedx.js).
 (function () {
   'use strict';
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -31,11 +31,13 @@
     const m = /^(오전|오후)?(\d{1,2})(?::|시)(\d{1,2})?(?::\d{2}|분)?$/.exec(t); if (!m || +(m[3] || 0) > 59) return null;
     return hm(((+m[2] % 12) + (m[1] === '오후' ? 12 : 0) + (m[1] ? 0 : +m[2] >= 12 ? (+m[2] === 24 ? 24 : 12) : 0)) * 60 + +(m[3] || 0));
   }
-  // 그날 일한 시간. 자정을 넘기면 다음 날로 셈(양식의 셈과 같음). 한쪽만 적힌 날은 0
+  // 휴게시간(12-31 과장님 「파트타임 휴게시간도 적용」): 근로기준법 54조대로 4시간 이상 30분, 8시간 이상 1시간을 뺌. 기준을 바꾸면 schedx.js 의 엑셀 식(NET)도 같이 바꿀 것
+  const REST = '4시간 이상 30분, 8시간 이상 1시간', rest = h => h >= 8 ? 1 : h >= 4 ? .5 : 0;
+  // 그날 일한 시간(휴게시간 뺌). 자정을 넘기면 다음 날로 셈(양식의 셈과 같음). 한쪽만 적힌 날은 0
   const mins = t => +t.slice(0, 2) * 60 + +t.slice(3);
-  const hours = v => { const [a, b] = String(v || '').split('-'); return a && b ? ((mins(b) - mins(a)) % 1440 + 1440) % 1440 / 60 : 0; };
+  const hours = v => { const [a, b] = String(v || '').split('-'); if (!a || !b) return 0; const h = Math.round(((mins(b) - mins(a)) % 1440 + 1440) % 1440 / 60 * 100) / 100; return Math.round((h - rest(h)) * 100) / 100; };
   const hsum = l => Math.round(l.reduce((t, v) => t + hours(v), 0) * 100) / 100;
-  function parsePart(x, r0, days, dc, warn) {
+  function parsePart(x, r0, days, dc, warn, at) {
     let hr = 0, nc = 0; const out = [], bad = [], half = []; let noName = 0;
     for (let r = r0; r <= Math.min(x.maxR, r0 + 200) && !hr; r++) for (let c = 2; c < dc; c++) if (flat(x.get(c, r)) === '항목' && flat(x.get(c - 1, r)) === '성명') { hr = r; nc = c - 1; }
     if (!hr) return out;
@@ -45,6 +47,7 @@
       const g = flat(x.get(nc - 2, r)); if (g && g.length <= 6 && isNaN(g)) sec = g;
       let n = one(x.get(nc, r)).slice(0, 20); if (secret(n)) n = '';
       const d = days.map((v, i) => { const a = clock(x.get(dc + i, r)), b = clock(x.get(dc + i, r + 1)); if (a === null || b === null) bad.push(`${n || '이름 없음'} ${v}일`); else if (!a !== !b) half.push(`${n || '이름 없음'} ${v}일`); return a || b ? `${a || ''}-${b || ''}` : ''; });
+      if (flat(x.get(nc + 1, r + 2)) === '근무시간') at.calc.push(r + 2);
       if (!n && !d.some(Boolean)) continue;
       if (!n) noName++;
       out.push({ s: g || sec || '', n, d });
@@ -86,16 +89,16 @@
     const from = f.from;
     const end = dc + days.length - 1, head = c => flat(x.get(c, hr - 1)) + flat(x.get(c, hr));
     let qc = 0, mc = 0; for (let c = end + 1; c <= Math.min(x.maxC, end + 20); c++) { const h = head(c); if (!qc && /^당월휴무/.test(h)) qc = c; if (!mc && /^비고/.test(h)) mc = c; }
-    const rows = []; let sec = '', hidden = 0, odd = {}, lost = 0;
+    const rows = [], grid = [], ptAt = { calc: [] }; let sec = '', hidden = 0, odd = {}, lost = 0;  // grid = 직원 줄 자리(엑셀 몇 번째 줄인지, 빈 줄은 i = -1): 엑셀로 돌려줄 때 씀
     for (let r = hr + 2; r <= Math.min(x.maxR, hr + 120); r++) {
       let stop = false; for (let c = 1; c <= nc; c++) if (/^※|^참고$/.test(flat(x.get(c, r)))) stop = true; if (stop) break;
       if (nc > 3) { const s = flat(x.get(nc - 3, r)); if (s && s.length <= 6 && isNaN(s)) sec = s; }
       const d = days.map((v, i) => { let t = flat(x.get(dc + i, r)); t = ALIAS[t] || t; if (t && !CODES[t]) { t = t.slice(0, 6); if (secret(t)) t = ''; if (t) odd[t] = (odd[t] || 0) + 1; } return t; });
       let n = one(x.get(nc, r)).slice(0, 20), j = one(x.get(nc - 1, r)).slice(0, 16), m = mc ? one(x.get(mc, r)).slice(0, 60) : '';
-      if (!n && !d.some(v => CODES[v])) continue;  // 표 아래 「특이사항」 같은 메모 줄은 직원이 아님
+      if (!n && !d.some(v => CODES[v])) { if (nc > 2 && !d.some(Boolean) && !j && Number(x.get(nc - 2, r)) > 0) grid.push({ r, s: sec || '직원', i: -1 }); continue; }  // 표 아래 「특이사항」 같은 메모 줄은 직원이 아님
       for (let c = nc + 1; c < dc; c++) if (flat(x.get(c, r))) lost++;
       if (secret(n)) { n = ''; hidden++; } if (secret(j)) { j = ''; hidden++; } if (secret(m)) { m = ''; hidden++; }
-      const q = qc ? x.get(qc, r) : ''; rows.push({ s: sec || '직원', j, n, q: typeof q === 'number' && q >= 0 && q <= 31 ? q : '', d, m });
+      grid.push({ r, s: sec || '직원', i: rows.length }); const q = qc ? x.get(qc, r) : ''; rows.push({ s: sec || '직원', j, n, q: typeof q === 'number' && q >= 0 && q <= 31 ? q : '', d, m });
     }
     if (!rows.length) throw new Error('직원 이름이 한 명도 없습니다. 스케줄을 채운 파일인지 확인해 주세요.');
     const noName = rows.filter(r => !r.n).length; if (noName) warn.push(`이름이 없는 줄이 ${noName}개 있습니다.`);
@@ -103,8 +106,8 @@
     if (lost) warn.push(`날짜가 비어 있는 앞 칸의 표시 ${lost}개는 읽지 않았습니다. 넣으려면 그 칸 위에 날짜를 적어 주세요.`);
     if (hidden) warn.push(`개인 번호처럼 보이는 글 ${hidden}곳은 빼고 올립니다.`);
     if (!rows.some(r => r.d.some(Boolean))) warn.push('휴무 표시가 하나도 없습니다.');
-    const pt = parsePart(x, hr + 2, days, dc, warn);
-    return { ym, found, from, n: days.length, rows, pt, store, warn, sheet: x.sheet };
+    const pt = parsePart(x, hr + 2, days, dc, warn, ptAt);
+    return { ym, found, from, n: days.length, rows, pt, store, warn, sheet: x.sheet, at: { nc, dc, qc, mc, grid, calc: ptAt.calc } };
   }
   // 파일 하나: 표준 양식인 시트만 모아 돌려줌(지난달 시트가 같이 든 파일이 있음)
   async function readFile(buf) {
@@ -112,7 +115,7 @@
     for (let i = 0; i < first.sheets.length; i++) {
       if (i >= 15 && !/스케줄/.test(first.sheets[i])) continue;  // 「Daily Report(통합)」는 37장 중 35번째가 스케줄(12-31)
       const x = i ? await G.readXlsx(buf, i) : first;
-      try { out.push({ x, p: parse(x) }); } catch (e) { if (e.hard) throw e; if (!err) err = e; }
+      try { out.push({ x, no: i, p: parse(x) }); } catch (e) { if (e.hard) throw e; if (!err) err = e; }
     }
     if (!out.length) throw err || new Error('읽을 시트가 없습니다.');
     return out;
@@ -188,7 +191,7 @@
   // 쓰인 표시만 풀이. 빈칸 = 근무
   function legend(s) {
     const used = Object.keys(CODES).filter(k => s.rows.some(r => r.d.includes(k)));
-    return `<p class="sch-lg"><span><i class="k k-blank"></i>빈칸은 근무</span>${used.map(k => `<span><i class="k k-${CODES[k].c}">${CODES[k].s}</i>${CODES[k].t}</span>`).join('')}</p>`;
+    return `<p class="sch-lg"><span><i class="k k-blank"></i>빈칸은 근무</span>${used.map(k => `<span><i class="k k-${CODES[k].c}">${CODES[k].s}</i>${CODES[k].t}</span>`).join('')}</p>${(s.pt || []).length ? `<p class="hint">파트타이머 시간은 휴게시간(${REST})을 뺀 시간입니다.</p>` : ''}`;
   }
   // ---------- 고치기 판(12-30 과장님 「앱에서도 스케줄 수정」): 빈칸(근무) + 양식의 표시들 ----------
   const MARKS = ['', '●', '◐', '연차', '반차', '휴특', '½휴특', '무급', '◎', '경조', '기타', '입사', '퇴사'];
@@ -274,5 +277,5 @@
     });
     return { got, check: check.filter(c => !(c.pid in got)) };
   }
-  window.Sched = { clock, hours, nameKey, grants, leaveStart, leaveBook, leaveUses, parseLedger, ledgerLeft, matchLedger, num, srcOf, refsOf, marks, markName, signPages, CODES, parse, readFile, otherStore, work, totals, sections, weeks, overlaps, calendar, monthEnd, table, legend, addYm, addDays, ymText, md, mdLong };
+  window.Sched = { REST, secret, flat, clock, hours, nameKey, grants, leaveStart, leaveBook, leaveUses, parseLedger, ledgerLeft, matchLedger, num, srcOf, refsOf, marks, markName, signPages, CODES, parse, readFile, otherStore, work, totals, sections, weeks, overlaps, calendar, monthEnd, table, legend, addYm, addDays, ymText, md, mdLong };
 })();

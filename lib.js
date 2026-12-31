@@ -96,7 +96,7 @@
       const r = +ref[2], c = colNum(ref[1]); cells[ref[1] + ref[2]] = val; if (r > maxR) maxR = r; if (c > maxC) maxC = c;
     }
     const merges = [...xml.matchAll(/<mergeCell ref="([A-Z]+\d+):([A-Z]+\d+)"/g)].map(m => [m[1], m[2]]);
-    return { sheet: first.name, sheets: sheets.map(s => s.name), cells, maxR, maxC, merges, get: (c, r) => cells[colName(c) + r] };
+    return { sheet: first.name, sheets: sheets.map(s => s.name), cells, maxR, maxC, merges, path, get: (c, r) => cells[colName(c) + r] };
   }
 
   // ---------- 급여 엑셀 → 매장별 사람·급여 ----------
@@ -165,5 +165,5 @@
     return rows;
   }
 
-  window.G = { call, Lock, readXlsx, parsePayroll, peopleRows, JOB_ORDER, xlDate, colName, storeOf };
+  window.G = { call, Lock, unzip, colNum, readXlsx, parsePayroll, peopleRows, JOB_ORDER, xlDate, colName, storeOf };
 })();

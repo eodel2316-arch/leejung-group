@@ -422,7 +422,7 @@
     const to = x => Sched.addDays(x.from, x.n - 1), used = s && month ? F.filter((_, i) => s.used.includes(got[i])).sort((a, b) => a.from < b.from ? -1 : 1) : F;
     const pick = (t, pri) => `<label class="btn${pri ? ' pri' : ' sm'} file-btn">${t}<input type="file" id="schFile" accept=".xlsx" hidden></label>`;
     $app.innerHTML = bar(U ? '올리기 전 확인' : E ? '스케줄 고치기' : '인사행정', storeName(sid), hq ? '#/sched' : '#/') + `<main class="page${month ? ' wide sch-pg' : ''}${E ? ' sch-eding' : ''}">${hq || U || E ? '' : hrSeg('sched')}<div id="schBody">${U ? schUpHtml(U) : (E ? `<h2 class="sch-edt">${esc(Sched.ymText(SC.ym))}</h2>` : schNav()) + (F.length ? `
-      <div class="sum"><span><b>${month ? `${Sched.mdLong(SC.ym + '-01')} ~ ${Sched.mdLong(Sched.monthEnd(SC.ym))}` : `${Sched.mdLong(m.from)} ~ ${Sched.mdLong(to(m))}`}</b>${ready ? `<small class="mute"> · ${s.rows.length}명${(s.pt || []).length ? ` · 파트타이머 ${s.pt.length}명` : ''}</small>` : ''}</span><span class="sp"></span>${E ? (m ? '<button class="btn sm" data-act="schAdd">직원 추가</button>' : '') : `<span class="sch-acts">${ready ? '<button class="btn sm" data-act="schEdit">고치기</button><button class="btn sm" data-act="schSign">서명표 출력</button>' : ''}${pick(m ? '다시 올리기' : `${+SC.ym.slice(5)}월 올리기`)}</span>`}</div>
+      <div class="sum"><span><b>${month ? `${Sched.mdLong(SC.ym + '-01')} ~ ${Sched.mdLong(Sched.monthEnd(SC.ym))}` : `${Sched.mdLong(m.from)} ~ ${Sched.mdLong(to(m))}`}</b>${ready ? `<small class="mute"> · ${s.rows.length}명${(s.pt || []).length ? ` · 파트타이머 ${s.pt.length}명` : ''}</small>` : ''}</span><span class="sp"></span>${E ? (m ? '<button class="btn sm" data-act="schAdd">직원 추가</button>' : '') : `<span class="sch-acts">${ready ? '<button class="btn sm" data-act="schEdit">고치기</button><button class="btn sm" data-act="schSign">서명표 출력</button>' : ''}${ready && m ? `<button class="btn sm" data-act="schXls">${month ? `${+m.ym.slice(5)}월 ` : ''}엑셀 받기</button>` : ''}${pick(m ? '다시 올리기' : `${+SC.ym.slice(5)}월 올리기`)}</span>`}</div>
       ${s && month ? schMiss(s, m) : ''}
       ${ready ? schView(s, E && schEdView(E), lv && lv.of) + (E && (s.pt || []).length ? '<p class="hint">파트타이머 시간은 앱에서 고치지 않습니다. 엑셀에서 고쳐 다시 올려 주세요.</p>' : '') + (lv && lv.hint ? `<p class="hint lv-h">${lv.hint}</p>` : SC.lv && SC.lv.err ? '<p class="hint lv-h">잔여연차를 불러오지 못했습니다. 화면을 새로 열어 주세요.</p>' : '') : s ? '<p class="note">이 달에 근무하는 직원이 없습니다.</p>' : '<div class="loading">스케줄 불러오는 중…</div>'}
       <p class="hint">${used.map(f => `${month ? `${+f.ym.slice(5)}월 표(${Sched.md(f.from)}~${Sched.md(to(f))}) · ` : ''}${esc(f.at)} ${esc(f.by)} 저장`).join('<br>')}${isHq() && m && !E ? `${month ? '<br>' : ' · '}<button class="lnk" data-act="schDel" data-id="${esc(sid)}">${+SC.ym.slice(5)}월 표 지우기</button>` : ''}</p>` : `
@@ -445,10 +445,10 @@
     try {
       if (!/\.xlsx$/i.test(file.name)) throw new Error('엑셀 파일(.xlsx)만 올릴 수 있습니다. 사진이나 옛 엑셀(.xls)은 읽지 못합니다.');
       if (file.size > 8e6) throw new Error('파일이 너무 큽니다. 근무스케줄표만 든 파일로 올려 주세요.');
-      const all = await Sched.readFile(await file.arrayBuffer());
+      const buf = await file.arrayBuffer(), all = await Sched.readFile(buf);
       // 보고 있던 달의 시트가 있으면 그것, 없으면 가장 늦은 달
       let no = all.findIndex(a => a.p.ym === SC.ym); if (no < 0) no = all.reduce((b, a, i) => a.p.ym > all[b].p.ym ? i : b, 0);
-      SC.up = { sid, name: file.name, all, no, p: all[no].p }; SC.week = -1; drawSched(sid); window.scrollTo(0, 0);
+      SC.up = { sid, name: file.name, buf, all, no, p: all[no].p }; SC.week = -1; drawSched(sid); window.scrollTo(0, 0);
     } catch (e) { toast(e.message, true); }
   }
   function schUpHtml(U) {
@@ -467,7 +467,9 @@
     const U = SC.up, by = needBy(document.getElementById('scBy')); if (!by) return;
     const t = b.textContent; b.disabled = true; b.textContent = '올리는 중…'; U.busy = true;
     try {
-      const p = U.p, o = await api('schedPut', { storeId: sid, by, sched: { ym: p.ym, from: p.from, n: p.n, rows: p.rows, pt: p.pt } });
+      // 엑셀은 스케줄 시트만 떼어 함께 보관(12-31). 떼어 내지 못해도 스케줄은 올림(받을 때 앱 내용으로 새로 만듦)
+      const p = U.p; let file = null; try { const u = await SchedX.slim(U.buf, U.all[U.no].no); if (u.length < 2e6) file = { name: U.name, b64: SchedX.b64.enc(u) }; } catch (e) { console.warn(e); }
+      const o = await api('schedPut', { storeId: sid, by, file, sched: { ym: p.ym, from: p.from, n: p.n, rows: p.rows, pt: p.pt } });
       SC.list = (SC.list || []).filter(m => !(m.storeId === sid && m.ym === p.ym)).concat([o.saved]); delete SC.cur[sid + '|' + p.ym]; SC.up = null; SC.ym = p.ym; SC.week = -1;
       toast(`${Sched.ymText(p.ym)} 스케줄을 ${o.replaced ? '바꿨습니다' : '올렸습니다'}.`); if (route().p === 'sched') renderSched(isAdm() ? sid : '');
     } catch (e) { U.busy = false; toast(e.message, true); b.disabled = false; b.textContent = t; }
@@ -556,6 +558,17 @@
       if (SC.ed === E) SC.ed = null; toast('고친 스케줄을 저장했습니다.');
     } catch (e) { E.busy = false; toast(e.message, true); }
     if (S.ses && route().p === 'sched') renderSched(isAdm() ? route().a : '');
+  }
+  // 엑셀 받기(12-31 과장님): 올린 엑셀에 앱에서 고친 내용을 넣어 받음. 그 사이 다른 사람이 고쳤을 수 있어 늘 새로 읽음
+  async function schXls(sid, b) {
+    const ym = SC.ym, t = b.textContent; b.disabled = true; b.textContent = '만드는 중…';
+    try {
+      const [g, f] = await Promise.all([api('schedGet', { storeId: sid, ym }), api('schedFile', { storeId: sid, ym })]); if (!g.sched) throw new Error('스케줄이 지워졌습니다. 화면을 새로 열어 주세요.');
+      const o = await SchedX.build(g.sched, storeName(sid), f.b64 ? SchedX.b64.dec(f.b64).buffer : null); if (!o.kept && o.why) console.warn('엑셀 새로 만듦:', o.why);
+      const url = URL.createObjectURL(new Blob([o.bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })), a = document.createElement('a'); a.href = url; a.download = `${storeName(sid)} ${Sched.ymText(ym)} 근무스케줄.xlsx`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 60000);
+      toast(o.kept ? '올린 엑셀을 지금 앱 내용대로 받았습니다.' : f.b64 ? '올린 엑셀에 고친 내용을 넣을 자리가 없어, 앱 내용으로 새 엑셀을 만들었습니다.' : '보관한 엑셀이 없어, 앱 내용으로 새 엑셀을 만들었습니다.');
+    } catch (e) { toast(e.message, true); }
+    b.disabled = false; b.textContent = t;
   }
   window.addEventListener('beforeunload', e => { if (schDirty() || (LV && lvEdits().length)) { e.preventDefault(); e.returnValue = ''; } });
   // ---------- 월 마감 서명표(12-30 과장님): 미리 보고 인쇄. 같은 화면에서 인쇄해 팝업이 막히는 일이 없음 ----------
@@ -1278,6 +1291,7 @@
     else if (a === 'lvSave') lvSave();
     else if (a === 'lvNo') { if (LV && !LV.busy && confirm('저장하지 않은 숫자를 모두 버릴까요?')) { LV.man = {}; LV.led = null; lvFill(); drawLeave(); } }
     else if (a === 'schSign') openSign(isAdm() ? route().a : S.ses.storeId, b);
+    else if (a === 'schXls') schXls(isAdm() ? route().a : S.ses.storeId, b);
     else if (a === 'signClose') closeSign();
     else if (a === 'signPrint') window.print();
     else if (/^sch(Cell|Who|WhoOk|Mark|Add|Drop|EdNo|Save)$/.test(a)) {

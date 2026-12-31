@@ -340,7 +340,9 @@ table.sch { border-collapse: separate; border-spacing: 0; width: 100%; table-lay
 .sch td.now { background: var(--gold-soft); }
 .sch tr.sec th, .sch tr.sec td { background: var(--forest-soft); color: var(--forest-2); font-weight: 700; height: 40px; }
 .sch tr.sec td.now { background: #F0E6C8; }
-.sch tfoot tr.sec th, .sch tfoot tr.sec td { border-top: 2px solid var(--forest-3); }
+.sch .all tr.sec th, .sch .all tr.sec td { border-top: 2px solid var(--forest-3); }
+.sch .pt tr.sec th, .sch .pt tr.sec td { background: #EAF0F6; color: #234C80; } .sch .pt tr.sec td.now { background: #F0E6C8; } .sch .pt tr.sec:first-child th, .sch .pt tr.sec:first-child td { border-top: 2px solid #9DB4CF; }
+.sch .pc span { display: block; font-size: 11px; line-height: 1.35; letter-spacing: -.3px; font-weight: 700; color: #234C80; } .sch .pc.half span { color: var(--bad); } .sch .pt .nm { padding-top: 5px; padding-bottom: 5px; } .sch .pt .nm small.hr { color: #234C80; font-weight: 700; } .sch .ph { text-align: left; padding: 0 10px; font-weight: 700; }
 .sch td.none { background: repeating-linear-gradient(135deg, #F1F3F1 0 4px, #fff 4px 8px); }
 /* 표시 한 칸 */
 .k { display: inline-grid; place-items: center; font-style: normal; font-size: 12px; font-weight: 700; letter-spacing: -.6px; width: calc(100% - 4px); max-width: 44px; height: 30px; border-radius: 7px; background: #E5E8E5; color: var(--mute-2); white-space: nowrap; }
@@ -361,7 +363,7 @@ table.sch { border-collapse: separate; border-spacing: 0; width: 100%; table-lay
 .sch-lg { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 12px 2px 0; font-size: 13px; color: var(--mute-2); }
 .sch-lg span { display: inline-flex; align-items: center; gap: 6px; } .sch-lg .k { width: 34px; height: 24px; font-size: 11px; }
 @media (min-width: 720px) { .sch .nm { width: 130px; } .month .sch .nm { width: 100px; } }
-@media (min-width: 1000px) { .page.sch-pg { max-width: 1280px; } .month .sch thead th:not(.nm), .month .sch .sc { width: 29px; } .month .k { width: 27px; font-size: 10.5px; } .month .sch .tt, .month .sch thead th.tt { width: 48px; } .month .sch thead th.mm { width: 128px; } }
+@media (min-width: 1000px) { .page.sch-pg { max-width: 1280px; } .month .sch thead th:not(.nm), .month .sch .sc { width: 29px; } .month .k { width: 27px; font-size: 10.5px; } .month .sch .pc span { font-size: 9.5px; letter-spacing: -.4px; } .month .sch .tt, .month .sch thead th.tt { width: 48px; } .month .sch thead th.mm { width: 128px; } }
 /* 스케줄 고치기(12-30) */
 .sch-acts { display: flex; gap: 6px; flex-wrap: wrap; } .sch-edt { font-size: 18px; margin: 4px 0 10px; text-align: center; }
 .sch-eding .sch .sc, .sch-eding .sch th.nm[data-act] { cursor: pointer; }

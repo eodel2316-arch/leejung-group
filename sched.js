@@ -21,6 +21,41 @@
   // 주민번호·계좌·전화처럼 보이는 숫자는 올리지 않는다
   const secret = s => /\d{6}/.test(s) || /\d{9}/.test(s.replace(/[-\s]/g, ''));
 
+  // ---------- 파트타이머 근무시간(12-31 과장님 「파트타임 표시가 안된다」) ----------
+  // 27년 1월 양식부터 「※ 참고」 아래에 있는 표: 구분·No.·성명·항목, 한 사람이 출근·퇴근·근무시간 세 줄. 시각 한 칸 = '11:00-17:30'(한쪽만 있으면 '11:00-')
+  // 칸 값 → 'HH:MM'. 엑셀 시각(하루의 몫)·「11:30」·「11시30분」·「오후 5시」·11·1130 을 읽음. 못 읽으면 null
+  function clock(v) {
+    if (v == null || flat(v) === '') return '';
+    const hm = m => m >= 0 && m <= 1440 ? `${pad(Math.floor(m / 60))}:${pad(m % 60)}` : null, t = flat(v);
+    if (/^\d+(\.\d+)?(e-?\d+)?$/i.test(t)) { const n = Number(t); return n <= 1 ? hm(Math.round(n * 1440)) : n <= 24 ? hm(Math.round(n * 60)) : Number.isInteger(n) && n >= 100 && n <= 2400 && n % 100 < 60 ? hm(Math.floor(n / 100) * 60 + n % 100) : n > 40000 ? hm(Math.round(n % 1 * 1440)) : null; }
+    const m = /^(오전|오후)?(\d{1,2})(?::|시)(\d{1,2})?(?::\d{2}|분)?$/.exec(t); if (!m || +(m[3] || 0) > 59) return null;
+    return hm(((+m[2] % 12) + (m[1] === '오후' ? 12 : 0) + (m[1] ? 0 : +m[2] >= 12 ? (+m[2] === 24 ? 24 : 12) : 0)) * 60 + +(m[3] || 0));
+  }
+  // 그날 일한 시간. 자정을 넘기면 다음 날로 셈(양식의 셈과 같음). 한쪽만 적힌 날은 0
+  const mins = t => +t.slice(0, 2) * 60 + +t.slice(3);
+  const hours = v => { const [a, b] = String(v || '').split('-'); return a && b ? ((mins(b) - mins(a)) % 1440 + 1440) % 1440 / 60 : 0; };
+  const hsum = l => Math.round(l.reduce((t, v) => t + hours(v), 0) * 100) / 100;
+  function parsePart(x, r0, days, dc, warn) {
+    let hr = 0, nc = 0; const out = [], bad = [], half = []; let noName = 0;
+    for (let r = r0; r <= Math.min(x.maxR, r0 + 200) && !hr; r++) for (let c = 2; c < dc; c++) if (flat(x.get(c, r)) === '항목' && flat(x.get(c - 1, r)) === '성명') { hr = r; nc = c - 1; }
+    if (!hr) return out;
+    let sec = '';
+    for (let r = hr + 1; r <= Math.min(x.maxR, hr + 200); r++) {
+      if (flat(x.get(nc + 1, r)) !== '출근' || flat(x.get(nc + 1, r + 1)) !== '퇴근') continue;
+      const g = flat(x.get(nc - 2, r)); if (g && g.length <= 6 && isNaN(g)) sec = g;
+      let n = one(x.get(nc, r)).slice(0, 20); if (secret(n)) n = '';
+      const d = days.map((v, i) => { const a = clock(x.get(dc + i, r)), b = clock(x.get(dc + i, r + 1)); if (a === null || b === null) bad.push(`${n || '이름 없음'} ${v}일`); else if (!a !== !b) half.push(`${n || '이름 없음'} ${v}일`); return a || b ? `${a || ''}-${b || ''}` : ''; });
+      if (!n && !d.some(Boolean)) continue;
+      if (!n) noName++;
+      out.push({ s: g || sec || '', n, d });
+    }
+    const few = l => l.slice(0, 4).join(', ') + (l.length > 4 ? ` 외 ${l.length - 4}곳` : '');
+    if (noName) warn.push(`파트타이머 표에 이름이 없는 사람이 ${noName}명 있습니다.`);
+    if (bad.length) warn.push(`파트타이머 시각을 읽지 못한 칸이 있습니다: ${few(bad)}. 11:00처럼 적어 주세요.`);
+    if (half.length) warn.push(`파트타이머의 출근·퇴근 중 한쪽만 적혀 있어 시간을 세지 못했습니다: ${few(half)}.`);
+    return out;
+  }
+
   // 엑셀 한 시트 → { ym, from, n, rows:[{s:구역, j:직급, n:성명, q:당월휴무, d:[표시…], m:비고}], store, warn }. 표준 양식이 아니면 오류
   function parse(x, pickYm) {
     for (const k in x.cells) if (typeof x.cells[k] === 'string' && /주민(등록)?번호|계좌번호/.test(flat(x.cells[k]))) throw Object.assign(new Error('주민번호·계좌번호가 있는 파일은 올릴 수 없습니다. 「이정 표준 근무스케줄표」만 올려 주세요.'), { hard: true });
@@ -68,12 +103,14 @@
     if (lost) warn.push(`날짜가 비어 있는 앞 칸의 표시 ${lost}개는 읽지 않았습니다. 넣으려면 그 칸 위에 날짜를 적어 주세요.`);
     if (hidden) warn.push(`개인 번호처럼 보이는 글 ${hidden}곳은 빼고 올립니다.`);
     if (!rows.some(r => r.d.some(Boolean))) warn.push('휴무 표시가 하나도 없습니다.');
-    return { ym, found, from, n: days.length, rows, store, warn, sheet: x.sheet };
+    const pt = parsePart(x, hr + 2, days, dc, warn);
+    return { ym, found, from, n: days.length, rows, pt, store, warn, sheet: x.sheet };
   }
   // 파일 하나: 표준 양식인 시트만 모아 돌려줌(지난달 시트가 같이 든 파일이 있음)
   async function readFile(buf) {
     const first = await G.readXlsx(buf), out = []; let err = null;
-    for (let i = 0; i < Math.min(first.sheets.length, 15); i++) {
+    for (let i = 0; i < first.sheets.length; i++) {
+      if (i >= 15 && !/스케줄/.test(first.sheets[i])) continue;  // 「Daily Report(통합)」는 37장 중 35번째가 스케줄(12-31)
       const x = i ? await G.readXlsx(buf, i) : first;
       try { out.push({ x, p: parse(x) }); } catch (e) { if (e.hard) throw e; if (!err) err = e; }
     }
@@ -121,7 +158,12 @@
         taken.add(o); o.refs.push({ f, r }); all.forEach(i => { if (src[i] === f) { o.d[i] = d[i]; o.w[i] = w[i]; o.src[i] = { f, r, i: at(f, i) }; } });
       });
     });
-    return { ym, from, n, rows, used, miss: src.map(f => !f) };
+    const pt = []; used.forEach(f => (f.pt || []).forEach(r => {
+      const d = all.map(i => src[i] === f ? r.d[at(f, i)] || '' : ''); if (!d.some(Boolean) && f.ym !== ym) return;  // 그 달 표에 이름만 적힌 사람은 보여 줌
+      let o = r.n && pt.find(x => x.f !== f && flat(x.n) === flat(r.n) && x.s === r.s); if (!o) pt.push(o = { s: r.s, n: r.n, d: all.map(() => '') });
+      o.f = f; d.forEach((v, i) => { if (v) o.d[i] = v; });
+    }));
+    return { ym, from, n, rows, pt: pt.map(({ s, n, d }) => ({ s, n, d })), used, miss: src.map(f => !f) };
   }
 
   // ---------- 표 ----------
@@ -132,11 +174,15 @@
     const dates = idx.map(i => addDays(s.from, i)), cls = d => (wdOf(d) === 0 ? ' sun' : wdOf(d) === 6 ? ' sat' : '') + (d === today ? ' now' : '') + (month && wdOf(d) === 1 ? ' mon' : '');
     const cell = (r, i, k) => { const v = r.d[i], c = CODES[v], w = work(r, i); const o = ed && srcOf(s, r, i); return `<td class="sc${cls(dates[k])}${w === null ? ' none' : ''}${o && ed.mod(o) ? ' mod' : ''}${o && ed.on(o) ? ' pick' : ''}"${ed ? ` data-act="schCell" data-r="${s.rows.indexOf(r)}" data-i="${i}"` : ''}>${v ? `<i class="k k-${c ? c.c : 'odd'}" title="${esc(c ? c.t : v)}">${esc(c ? c.s : v)}</i>` : ''}</td>`; };
     const cnt = (rows, i) => s.miss && s.miss[i] ? '–' : num(rows.reduce((t, r) => t + (work(r, i) || 0), 0)), ext = month ? 3 : 0;
-    const g = sections(s);
+    const g = sections(s), pt = s.pt || [], foot = pt.length ? 'tbody' : 'tfoot';
+    // 파트타이머: 칸에 출근·퇴근 시각, 이름 아래 보이는 기간의 시간 합계. 위의 근무 인원에는 넣지 않음(같은 사람이 위 표에도 있을 수 있음)
+    const pcell = (r, i, k) => { const [a, b] = (r.d[i] || '').split('-'), v = r.d[i]; return `<td class="pc${cls(dates[k])}${v && !(a && b) ? ' half' : ''}">${v ? `<span>${esc(a) || '?'}</span><span>${esc(b) || '?'}</span>` : ''}</td>`; };
+    const part = !pt.length ? '' : `<tbody class="pt"><tr class="sec"><th class="nm">파트 ${pt.length}명<small>출근·퇴근</small></th>${idx.map((i, k) => `<td class="${cls(dates[k]).trim()}">${s.miss && s.miss[i] ? '–' : pt.filter(r => r.d[i]).length}</td>`).join('')}${ext ? '<td colspan="3"></td>' : ''}</tr>
+        ${pt.map(r => { const l = idx.map(i => r.d[i]).filter(Boolean), h = hsum(l); return `<tr><th class="nm"><b>${esc(r.n || '이름 없음')}</b>${r.s ? `<small>${esc(r.s)}</small>` : ''}<small class="hr">${h}시간</small></th>${idx.map((i, k) => pcell(r, i, k)).join('')}${ext ? `<td class="ph" colspan="3">${l.length}일 · ${h}시간</td>` : ''}</tr>`; }).join('')}</tbody>`;
     return `<div class="sch-wrap${month ? ' month' : ''}"><table class="sch"><thead><tr><th class="nm">이름</th>${dates.map(d => `<th class="${cls(d).trim()}">${d.slice(8) === '01' ? md(d) : +d.slice(8)}<small>${WD[wdOf(d)]}</small></th>`).join('')}${month ? '<th class="tt">휴무</th><th class="tt">연차</th><th class="mm">비고</th>' : ''}</tr></thead>
       ${g.map(x => `<tbody><tr class="sec"><th class="nm">${esc(x.s)} ${x.rows.length}명<small>근무 인원</small></th>${idx.map((i, k) => `<td class="${cls(dates[k]).trim()}">${cnt(x.rows, i)}</td>`).join('')}${ext ? '<td colspan="3"></td>' : ''}</tr>
         ${x.rows.map(r => { const t = totals(r); return `<tr><th class="nm${ed && ed.who(s, r) ? ' pick' : ''}"${ed ? ` data-act="schWho" data-r="${s.rows.indexOf(r)}"` : ''}><b>${esc(r.n || '이름 없음')}</b><small>${esc(r.j)}</small>${left(r)}</th>${idx.map((i, k) => cell(r, i, k)).join('')}${month ? `<td class="tt">${num(t.off)}${r.q === '' ? '' : `<small>/${num(r.q)}</small>`}</td><td class="tt">${t.leave ? num(t.leave) : ''}</td><td class="mm">${esc([t.unpaid ? '무급 ' + num(t.unpaid) : '', t.extra ? '휴일근무 ' + num(t.extra) : '', t.etc ? '경조·기타 ' + t.etc : '', r.m].filter(Boolean).join(' · '))}</td>` : ''}</tr>`; }).join('')}</tbody>`).join('')}
-      ${g.length > 1 ? `<tfoot><tr class="sec all"><th class="nm">전체 ${s.rows.length}명<small>근무 인원</small></th>${idx.map((i, k) => `<td class="${cls(dates[k]).trim()}">${cnt(s.rows, i)}</td>`).join('')}${ext ? '<td colspan="3"></td>' : ''}</tr></tfoot>` : ''}
+      ${g.length > 1 ? `<${foot} class="all"><tr class="sec all"><th class="nm">전체 ${s.rows.length}명<small>근무 인원</small></th>${idx.map((i, k) => `<td class="${cls(dates[k]).trim()}">${cnt(s.rows, i)}</td>`).join('')}${ext ? '<td colspan="3"></td>' : ''}</tr></${foot}>` : ''}${part}
     </table></div>`;
   }
   // 쓰인 표시만 풀이. 빈칸 = 근무
@@ -228,5 +274,5 @@
     });
     return { got, check: check.filter(c => !(c.pid in got)) };
   }
-  window.Sched = { nameKey, grants, leaveStart, leaveBook, leaveUses, parseLedger, ledgerLeft, matchLedger, num, srcOf, refsOf, marks, markName, signPages, CODES, parse, readFile, otherStore, work, totals, sections, weeks, overlaps, calendar, monthEnd, table, legend, addYm, addDays, ymText, md, mdLong };
+  window.Sched = { clock, hours, nameKey, grants, leaveStart, leaveBook, leaveUses, parseLedger, ledgerLeft, matchLedger, num, srcOf, refsOf, marks, markName, signPages, CODES, parse, readFile, otherStore, work, totals, sections, weeks, overlaps, calendar, monthEnd, table, legend, addYm, addDays, ymText, md, mdLong };
 })();

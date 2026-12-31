@@ -364,7 +364,7 @@
   // 저장소에서 읽음. 그 사이 다른 사람이 저장했거나 지웠으면 목록도 맞춤
   async function schLoad(sid, m) {
     const c = (await api('schedGet', { storeId: sid, ym: m.ym })).sched; SC.cur[sid + '|' + m.ym] = c; if (!SC.list || (c && c.at === m.at)) return;
-    SC.list = SC.list.filter(x => !(x.storeId === sid && x.ym === m.ym)); if (c) { const o = Object.assign({}, c); delete o.rows; SC.list.push(o); }
+    SC.list = SC.list.filter(x => !(x.storeId === sid && x.ym === m.ym)); if (c) { const o = Object.assign({}, c); delete o.rows; delete o.pt; SC.list.push(o); }
   }
   // 처음 여는 달: 오늘이 들어 있는 스케줄이 있으면 그 달(12월 표가 1월 3일까지 가는 식), 없으면 이번 달
   function schFirstYm(sid) { const t = todayKST(), m = (SC.list || []).filter(x => (!sid || x.storeId === sid) && x.from <= t && t <= Sched.addDays(x.from, x.n - 1)).map(x => x.ym).sort(); return m[0] || t.slice(0, 7); }
@@ -422,9 +422,9 @@
     const to = x => Sched.addDays(x.from, x.n - 1), used = s && month ? F.filter((_, i) => s.used.includes(got[i])).sort((a, b) => a.from < b.from ? -1 : 1) : F;
     const pick = (t, pri) => `<label class="btn${pri ? ' pri' : ' sm'} file-btn">${t}<input type="file" id="schFile" accept=".xlsx" hidden></label>`;
     $app.innerHTML = bar(U ? '올리기 전 확인' : E ? '스케줄 고치기' : '인사행정', storeName(sid), hq ? '#/sched' : '#/') + `<main class="page${month ? ' wide sch-pg' : ''}${E ? ' sch-eding' : ''}">${hq || U || E ? '' : hrSeg('sched')}<div id="schBody">${U ? schUpHtml(U) : (E ? `<h2 class="sch-edt">${esc(Sched.ymText(SC.ym))}</h2>` : schNav()) + (F.length ? `
-      <div class="sum"><span><b>${month ? `${Sched.mdLong(SC.ym + '-01')} ~ ${Sched.mdLong(Sched.monthEnd(SC.ym))}` : `${Sched.mdLong(m.from)} ~ ${Sched.mdLong(to(m))}`}</b>${ready ? `<small class="mute"> · ${s.rows.length}명</small>` : ''}</span><span class="sp"></span>${E ? (m ? '<button class="btn sm" data-act="schAdd">직원 추가</button>' : '') : `<span class="sch-acts">${ready ? '<button class="btn sm" data-act="schEdit">고치기</button><button class="btn sm" data-act="schSign">서명표 출력</button>' : ''}${pick(m ? '다시 올리기' : `${+SC.ym.slice(5)}월 올리기`)}</span>`}</div>
+      <div class="sum"><span><b>${month ? `${Sched.mdLong(SC.ym + '-01')} ~ ${Sched.mdLong(Sched.monthEnd(SC.ym))}` : `${Sched.mdLong(m.from)} ~ ${Sched.mdLong(to(m))}`}</b>${ready ? `<small class="mute"> · ${s.rows.length}명${(s.pt || []).length ? ` · 파트타이머 ${s.pt.length}명` : ''}</small>` : ''}</span><span class="sp"></span>${E ? (m ? '<button class="btn sm" data-act="schAdd">직원 추가</button>' : '') : `<span class="sch-acts">${ready ? '<button class="btn sm" data-act="schEdit">고치기</button><button class="btn sm" data-act="schSign">서명표 출력</button>' : ''}${pick(m ? '다시 올리기' : `${+SC.ym.slice(5)}월 올리기`)}</span>`}</div>
       ${s && month ? schMiss(s, m) : ''}
-      ${ready ? schView(s, E && schEdView(E), lv && lv.of) + (lv && lv.hint ? `<p class="hint lv-h">${lv.hint}</p>` : SC.lv && SC.lv.err ? '<p class="hint lv-h">잔여연차를 불러오지 못했습니다. 화면을 새로 열어 주세요.</p>' : '') : s ? '<p class="note">이 달에 근무하는 직원이 없습니다.</p>' : '<div class="loading">스케줄 불러오는 중…</div>'}
+      ${ready ? schView(s, E && schEdView(E), lv && lv.of) + (E && (s.pt || []).length ? '<p class="hint">파트타이머 시간은 앱에서 고치지 않습니다. 엑셀에서 고쳐 다시 올려 주세요.</p>' : '') + (lv && lv.hint ? `<p class="hint lv-h">${lv.hint}</p>` : SC.lv && SC.lv.err ? '<p class="hint lv-h">잔여연차를 불러오지 못했습니다. 화면을 새로 열어 주세요.</p>' : '') : s ? '<p class="note">이 달에 근무하는 직원이 없습니다.</p>' : '<div class="loading">스케줄 불러오는 중…</div>'}
       <p class="hint">${used.map(f => `${month ? `${+f.ym.slice(5)}월 표(${Sched.md(f.from)}~${Sched.md(to(f))}) · ` : ''}${esc(f.at)} ${esc(f.by)} 저장`).join('<br>')}${isHq() && m && !E ? `${month ? '<br>' : ' · '}<button class="lnk" data-act="schDel" data-id="${esc(sid)}">${+SC.ym.slice(5)}월 표 지우기</button>` : ''}</p>` : `
       <section class="sheet sch-none"><b>${esc(Sched.ymText(SC.ym))} 스케줄이 없습니다</b><p>본사에서 보낸 「이정 표준 근무스케줄표」 엑셀에 적은 뒤 그 파일을 올려 주세요.</p>${pick('스케줄 엑셀 올리기', true)}</section>`)}</div></main>${E ? schEdBar(E) : ''}`;
     if (E) { E.shown = s; schEdHook(sid, E); }
@@ -455,7 +455,7 @@
     const p = U.p, old = schMeta(U.sid, p.ym), nm = storeName(U.sid), other = Sched.otherStore(p.store, nm) || Sched.otherStore(U.name.replace(/\.xlsx$/i, ''), nm);
     const yms = [...new Set([p.ym, p.found, ...[-2, -1, 0, 1, 2].map(n => Sched.addYm(todayKST().slice(0, 7), n))].filter(Boolean))].sort(), warn = p.warn.slice();
     if (other) warn.unshift(`파일에는 다른 매장(「${other}」)으로 적혀 있습니다. ${nm} 스케줄이 맞는지 확인해 주세요.`);
-    return `<section class="sheet form sch-up"><div class="kv"><div><span>파일</span>${esc(U.name)}</div><div><span>기간</span>${Sched.mdLong(p.from)} ~ ${Sched.mdLong(Sched.addDays(p.from, p.n - 1))}</div><div><span>인원</span>${Sched.sections(p).map(g => `${esc(g.s)} ${g.rows.length}명`).join(' · ')}</div></div>
+    return `<section class="sheet form sch-up"><div class="kv"><div><span>파일</span>${esc(U.name)}</div><div><span>기간</span>${Sched.mdLong(p.from)} ~ ${Sched.mdLong(Sched.addDays(p.from, p.n - 1))}</div><div><span>인원</span>${Sched.sections(p).map(g => `${esc(g.s)} ${g.rows.length}명`).join(' · ')}${p.pt.length ? ` · 파트타이머 ${p.pt.length}명` : ''}</div></div>
       ${U.all.length > 1 ? `<label class="fl">시트<select id="scSheet">${U.all.map((a, i) => `<option value="${i}"${i === U.no ? ' selected' : ''}>${esc(a.x.sheet)}</option>`).join('')}</select></label>` : ''}
       <label class="fl">몇 월 스케줄<select id="scYm">${yms.map(v => `<option value="${v}"${v === p.ym ? ' selected' : ''}>${esc(Sched.ymText(v))}</option>`).join('')}</select></label>
       ${warn.map(w => `<p class="note">${esc(w)}</p>`).join('')}${old ? `<p class="note gold">${esc(Sched.ymText(p.ym))} 스케줄이 이미 있습니다. 올리면 새 파일 내용으로 바뀌고, 앱에서 고친 내용도 없어집니다.</p>` : ''}
@@ -467,7 +467,7 @@
     const U = SC.up, by = needBy(document.getElementById('scBy')); if (!by) return;
     const t = b.textContent; b.disabled = true; b.textContent = '올리는 중…'; U.busy = true;
     try {
-      const p = U.p, o = await api('schedPut', { storeId: sid, by, sched: { ym: p.ym, from: p.from, n: p.n, rows: p.rows } });
+      const p = U.p, o = await api('schedPut', { storeId: sid, by, sched: { ym: p.ym, from: p.from, n: p.n, rows: p.rows, pt: p.pt } });
       SC.list = (SC.list || []).filter(m => !(m.storeId === sid && m.ym === p.ym)).concat([o.saved]); delete SC.cur[sid + '|' + p.ym]; SC.up = null; SC.ym = p.ym; SC.week = -1;
       toast(`${Sched.ymText(p.ym)} 스케줄을 ${o.replaced ? '바꿨습니다' : '올렸습니다'}.`); if (route().p === 'sched') renderSched(isAdm() ? sid : '');
     } catch (e) { U.busy = false; toast(e.message, true); b.disabled = false; b.textContent = t; }
@@ -550,8 +550,8 @@
         if (!f.rows.length) throw new Error('직원 줄을 모두 뺄 수는 없습니다.');
         const now = (await api('schedGet', { storeId: sid, ym: f.ym })).sched;  // 여는 사이 다른 사람이 저장했으면 덮어쓰지 않음
         if (!now || now.at !== f.at) throw new Error(now ? `${now.by} 님이 ${String(now.at).slice(5, 16)}에 ${+f.ym.slice(5)}월 표를 먼저 저장했습니다. 「취소」를 누른 뒤 새 내용에서 다시 고쳐 주세요.` : `${+f.ym.slice(5)}월 표가 지워졌습니다. 엑셀을 다시 올려 주세요.`);
-        const rows = f.rows.map(schOut), o = await api('schedPut', { storeId: sid, by, sched: { ym: f.ym, from: f.from, n: f.n, rows } });
-        SC.list = (SC.list || []).filter(m => !(m.storeId === sid && m.ym === f.ym)).concat([o.saved]); SC.cur[sid + '|' + f.ym] = Object.assign({}, o.saved, { rows }); delete E.files[f.ym];
+        const rows = f.rows.map(schOut), o = await api('schedPut', { storeId: sid, by, sched: { ym: f.ym, from: f.from, n: f.n, rows, pt: f.pt } });
+        SC.list = (SC.list || []).filter(m => !(m.storeId === sid && m.ym === f.ym)).concat([o.saved]); SC.cur[sid + '|' + f.ym] = Object.assign({}, o.saved, { rows, pt: f.pt }); delete E.files[f.ym];
       }
       if (SC.ed === E) SC.ed = null; toast('고친 스케줄을 저장했습니다.');
     } catch (e) { E.busy = false; toast(e.message, true); }
